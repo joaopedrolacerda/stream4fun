@@ -1,0 +1,2105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stream4Fun</title>
+  <style>
+    /* As cinco primeiras cores vêm do tema escolhido; o resto deriva delas. */
+    :root {
+      color-scheme: dark;
+      --bg: #0d1017;
+      --base-surface: #1b2130;
+      --accent: #7c6cf2;
+      --text: #f1f3f5;
+      --glow: #3b82f6;
+      --opacity: 55%;
+      --panel: color-mix(in srgb, var(--base-surface) var(--opacity), transparent);
+      --panel-strong: color-mix(in srgb, var(--base-surface) 88%, transparent);
+      --surface: var(--panel);
+      --surface-2: color-mix(in srgb, var(--bg) 45%, transparent);
+      --thumb: color-mix(in srgb, var(--base-surface) 70%, transparent);
+      --border: color-mix(in srgb, var(--text) 13%, transparent);
+      --muted: color-mix(in srgb, var(--text) 64%, var(--bg));
+      --muted-strong: color-mix(in srgb, var(--text) 80%, var(--bg));
+      --accent-hover: color-mix(in srgb, var(--accent) 85%, var(--text));
+      --accent-soft: color-mix(in srgb, var(--accent) 26%, transparent);
+      --accent-soft-hover: color-mix(in srgb, var(--accent) 45%, transparent);
+      --accent-line: color-mix(in srgb, var(--accent) 60%, transparent);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    /* Luz de fundo fixa: é o que aparece através dos painéis translúcidos. */
+    body::before {
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(60vw 50vh at 12% 0%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 70%),
+        radial-gradient(55vw 55vh at 95% 35%, color-mix(in srgb, var(--glow) 18%, transparent), transparent 70%),
+        radial-gradient(60vw 50vh at 35% 105%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%);
+    }
+    option, optgroup { background: var(--base-surface); color: var(--text); }
+    header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      padding: 14px 24px; background: color-mix(in srgb, var(--bg) 60%, transparent); backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10;
+    }
+    .brand { margin-right: auto; font-weight: 700; font-size: 1.15rem; letter-spacing: 0.3px; }
+    .version { margin-left: 4px; font-size: 0.74rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+    nav.tabs { display: flex; gap: 8px; }
+    nav.tabs button {
+      background: transparent; border: 1px solid var(--border); color: var(--muted);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    nav.tabs button.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
+    @media (max-width: 620px) {
+      nav.tabs { width: 100%; overflow-x: auto; order: 3; }
+      nav.tabs button { flex: none; padding: 8px 10px; font-size: 0.84rem; white-space: nowrap; }
+    }
+    main { max-width: 1520px; margin: 0 auto; padding: 22px 24px; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+    input, select, button {
+      padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); font-size: 0.92rem;
+    }
+    button.primary { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); cursor: pointer; font-weight: 600; }
+    button.primary:hover { background: var(--accent-soft-hover); }
+    button.ghost { background: var(--surface); cursor: pointer; }
+    .poster-grid {
+      display: grid; gap: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    }
+    @media (max-width: 520px) { .poster-grid { grid-template-columns: 1fr 1fr; gap: 12px; } }
+    .movie-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; cursor: pointer; transition: transform 0.15s ease, border-color 0.15s ease;
+      display: flex; flex-direction: column;
+    }
+    .movie-card:hover { transform: translateY(-3px); border-color: var(--accent); }
+    .poster-box {
+      aspect-ratio: 2 / 3; background: var(--thumb); display: flex; align-items: center;
+      justify-content: center; color: var(--muted); font-size: 0.8rem; text-align: center;
+    }
+    .toolbar[hidden] { display: none; }
+    .shelf { margin-bottom: 28px; }
+    .shelf-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+    .shelf-head h2 { margin: 0; font-size: 1.1rem; }
+    .shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 195px; gap: 16px; overflow-x: auto; padding: 4px 2px 10px; scroll-snap-type: x proximity; }
+    .shelf-row .movie-card { scroll-snap-align: start; }
+    @media (max-width: 520px) { .shelf-row { grid-auto-columns: 150px; } }
+    .skeleton { pointer-events: none; }
+    .skeleton .poster-box, .skeleton .line { animation: pulse 1.2s ease-in-out infinite alternate; }
+    .skeleton .line { height: 12px; border-radius: 6px; background: var(--thumb); }
+    @keyframes pulse { from { opacity: 0.45; } to { opacity: 1; } }
+    .poster-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .movie-info { padding: 10px; }
+    .movie-title { font-weight: 600; font-size: 0.92rem; margin-bottom: 4px; line-height: 1.25; }
+    .badge { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .card h2 { margin-top: 0; font-size: 1.15rem; }
+    .card summary { cursor: pointer; color: var(--muted); font-size: 0.92rem; }
+    .card details { margin-top: 14px; }
+    .card details[open] summary { margin-bottom: 12px; }
+    .status-line { min-height: 1.2em; margin-top: 10px; font-size: 0.86rem; color: var(--muted); }
+    .status-line:empty { display: none; }
+    .status-line.error { color: #ff7675; }
+    .addons-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 24px 0 14px; }
+    .addons-head h2 { margin: 0; font-size: 1.15rem; }
+    .addon-views { display: flex; gap: 20px; }
+    .addon-views button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 4px 0 8px; font-size: 1.1rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .addon-views button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+    .addon-foot button.primary { background: var(--accent-soft); border-color: var(--accent-line); }
+    .addon-foot button.primary:hover { background: var(--accent-soft-hover); border-color: var(--accent); }
+    .addon-foot button:disabled { opacity: 0.6; cursor: default; }
+    .addon-search { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .addon-search input { flex: 1; min-width: min(240px, 100%); }
+    .addon-search select { min-width: 170px; }
+    .addons-grid h3 { grid-column: 1 / -1; margin: 8px 0 0; font-size: 0.95rem; }
+    .addon-tag.language { background: var(--accent-soft); border-color: var(--accent-line); }
+    @media (max-width: 520px) { .addon-search input { flex-basis: 100%; } .addon-search select { flex: 1 1 0; min-width: 0; } }
+    .addon-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+    .addon-filters button { padding: 6px 12px; border-radius: 999px; cursor: pointer; font-size: 0.84rem; color: var(--muted); }
+    .addon-filters button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
+    .addons-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); }
+    .addon-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px; min-width: 0;
+    }
+    .addon-card.disabled .addon-main, .addon-card.disabled .addon-desc, .addon-card.disabled .addon-tags { opacity: 0.5; }
+    .addon-top { display: flex; align-items: flex-start; gap: 12px; }
+    .addon-main { display: flex; gap: 12px; flex: 1; min-width: 0; }
+    .addon-logo {
+      width: 46px; height: 46px; flex: none; border-radius: 10px; overflow: hidden; background: var(--thumb); color: var(--muted);
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.2rem;
+    }
+    .addon-logo img { width: 100%; height: 100%; object-fit: contain; }
+    .addon-name { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+    .addon-host { font-size: 0.78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .addon-desc {
+      font-size: 0.84rem; line-height: 1.45; color: var(--muted); overflow: hidden;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    }
+    .addon-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+    .addon-tag { font-size: 0.74rem; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+    .addon-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 4px; }
+    .addon-status { flex: 1; font-size: 0.8rem; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+    .addon-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #667085; }
+    .addon-status.online::before { background: #2ecc71; }
+    .addon-status.unavailable::before, .addon-status.setup::before { background: #f1b24a; }
+    .addon-status.setup { color: #f1b24a; }
+    .addon-setup { font-size: 0.82rem; line-height: 1.45; padding: 9px 11px; border-radius: 8px; background: rgba(241, 178, 74, 0.1); border: 1px solid rgba(241, 178, 74, 0.35); }
+    .addon-setup ol { margin: 6px 0 10px; padding-left: 20px; }
+    .addon-setup form { display: flex; gap: 8px; }
+    .addon-setup input { flex: 1; min-width: 0; }
+    .addon-status.offline::before { background: #ff7675; }
+    .addon-foot a, .addon-foot button {
+      padding: 6px 11px; font-size: 0.82rem; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); text-decoration: none; cursor: pointer;
+    }
+    .addon-foot button:hover { border-color: #ff7675; }
+    .addon-foot a:hover { border-color: var(--accent); }
+    .switch { appearance: none; flex: none; width: 40px; height: 22px; padding: 0; margin: 2px 0 0; border-radius: 999px; background: var(--border); cursor: pointer; position: relative; transition: background 0.15s ease; }
+    .switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 0.15s ease; }
+    .switch:checked { background: var(--accent); }
+    .switch:checked::before { transform: translateX(18px); }
+    .switch:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    ul.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    ul.list li {
+      background: var(--surface-2); border: 1px solid var(--border); padding: 10px 12px;
+      border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    small { color: var(--muted); }
+    .empty { color: var(--muted); padding: 28px 0; text-align: center; }
+    dialog {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 14px; max-width: 680px; width: 92vw; padding: 20px;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+    .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+    .player-screen {
+      position: fixed; inset: 0; width: 100vw; height: 100vh; background: #000;
+      z-index: 1000; display: none; flex-direction: column;
+    }
+    .player-screen.active { display: flex; }
+    .player-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 12px 20px; background: color-mix(in srgb, var(--bg) 90%, transparent); border-bottom: 1px solid var(--border);
+    }
+    .player-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
+    .player-stage video { width: 100%; height: 100%; object-fit: contain; outline: none; display: none; position: relative; z-index: 2; }
+    .player-stage.playing video { display: block; }
+    .player-backdrop {
+      position: absolute; inset: 0; background-size: cover; background-position: center 20%; z-index: 1;
+      opacity: 0; transition: opacity 0.4s ease;
+    }
+    .player-backdrop.loaded { opacity: 1; }
+    .player-shade {
+      position: absolute; inset: 0; z-index: 2;
+      background:
+        linear-gradient(90deg, color-mix(in srgb, var(--bg) 85%, transparent) 0%, color-mix(in srgb, var(--bg) 35%, transparent) 55%, color-mix(in srgb, var(--bg) 10%, transparent) 100%),
+        linear-gradient(180deg, color-mix(in srgb, var(--bg) 10%, transparent) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 60%, color-mix(in srgb, var(--bg) 92%, transparent) 100%);
+    }
+    /* Sem position: o painel de streams se ancora no .player-stage e não rola junto com os episódios. */
+    .player-lobby { z-index: 3; align-self: stretch; flex: 1; min-width: 0; overflow-y: auto; padding: 0 40px 40px; }
+    .detail-hero {
+      min-height: 52vh; padding-top: 80px; max-width: 720px;
+      display: flex; flex-direction: column; justify-content: flex-end;
+    }
+    .detail-hero h1 { margin: 0 0 6px; font-size: clamp(1.8rem, 4vw, 3rem); line-height: 1.1; text-wrap: balance; text-shadow: 0 2px 16px rgba(0,0,0,0.6); }
+    .detail-info { color: var(--muted-strong); font-size: 0.9rem; }
+    .detail-hero p { margin: 12px 0 16px; line-height: 1.5; font-size: 0.96rem; text-shadow: 0 1px 8px rgba(0,0,0,0.7); }
+    .player-screen:not(:has(.player-stage.playing)) .player-topbar {
+      position: absolute; top: 0; left: 0; right: 0; z-index: 6; padding: 16px 40px 28px; border: 0; pointer-events: none;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 95%, transparent) 0%, color-mix(in srgb, var(--bg) 85%, transparent) 55%, transparent 100%);
+    }
+    .player-screen:not(:has(.player-stage.playing)):has(.episode-open) .player-topbar { right: 420px; }
+    .player-topbar button { pointer-events: auto; }
+    .back-btn {
+      flex: none; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; padding: 0;
+      border-radius: 50%; border-color: var(--accent-line); background: var(--accent-soft); cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .back-btn:hover { background: var(--accent-soft-hover); transform: translateX(-2px); }
+    .back-btn:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    body:has(.player-screen.active) { overflow: hidden; }
+    .player-screen:not(:has(.player-stage.playing)) .only-playing { display: none; }
+    .player-stage.playing .player-lobby, .player-stage.playing .player-backdrop, .player-stage.playing .player-shade { display: none; }
+    .player-screen:has(.player-stage.playing) .player-topbar {
+      position: absolute; top: 0; left: 0; right: 0; z-index: 6; flex-wrap: nowrap; padding: 16px 24px 48px; border: 0; pointer-events: none;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.75), transparent); transition: opacity 0.3s ease;
+    }
+    .player-screen.idle .player-topbar { opacity: 0; }
+    .player-screen.idle .player-topbar button { pointer-events: none; }
+    .player-screen.idle, .player-screen.idle video { cursor: none; }
+    #playerTitle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .player-actions { display: flex; gap: 8px; align-items: center; }
+    .player-action {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 42px; min-width: 42px; padding: 0 12px;
+      border-radius: 999px; border-color: transparent; background: rgba(255, 255, 255, 0.1); cursor: pointer; font-weight: 600;
+    }
+    .player-action:hover, .player-action[aria-expanded="true"] { background: var(--accent-soft-hover); }
+    .player-action:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    .player-settings {
+      position: absolute; top: 72px; right: 24px; z-index: 7; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 170px); overflow-y: auto;
+      padding: 16px; border-radius: 14px; border: 1px solid var(--border);
+      background: color-mix(in srgb, var(--base-surface) 78%, transparent); backdrop-filter: blur(20px);
+    }
+    .player-settings h2 { margin: 16px 0 8px; font-size: 0.82rem; color: var(--muted-strong); }
+    .player-settings h2:first-child { margin-top: 0; }
+    .setting { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 4px 0; font-size: 0.9rem; }
+    .setting[hidden] { display: none; }
+    .setting select { width: 190px; min-width: 0; }
+    .setting-hint { display: block; margin-top: 2px; }
+    .stepper { display: flex; align-items: center; gap: 6px; }
+    .stepper button { width: 38px; padding: 7px 0; cursor: pointer; font-weight: 700; }
+    .stepper output { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; }
+    @media (max-width: 620px) {
+      .player-screen:has(.player-stage.playing) .player-topbar { padding: 12px 12px 36px; }
+      .player-action { padding: 0; }
+      .player-action span { display: none; }
+      .player-settings { right: 12px; top: 64px; }
+    }
+    .episode-box { display: none; }
+    .has-episodes .episode-box { display: block; }
+    .lobby-heading { font-size: 1.05rem; margin: 20px 0 12px; }
+    .episodes-toolbar { display: flex; gap: 8px; margin-bottom: 14px; max-width: 520px; }
+    .episodes-toolbar select, .episodes-toolbar input { flex: 1; min-width: 0; }
+    .episodes-list { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+    .episode-card {
+      padding: 0; overflow: hidden; cursor: pointer; text-align: left; color: var(--text);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      display: flex; flex-direction: column; scroll-margin: 88px 0 24px;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .episode-card:hover { transform: translateY(-3px); border-color: var(--accent); }
+    .episode-card:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    .episode-card.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .episode-thumb {
+      aspect-ratio: 16 / 9; width: 100%; background: var(--thumb); color: var(--muted); overflow: hidden;
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.4rem;
+    }
+    .episode-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .episode-text { padding: 10px 12px 12px; }
+    .episode-title { font-weight: 600; font-size: 0.92rem; line-height: 1.3; }
+    .episode-meta { font-size: 0.76rem; color: var(--muted-strong); margin: 3px 0 5px; }
+    .episode-overview {
+      font-size: 0.8rem; line-height: 1.4; color: var(--muted-strong); overflow: hidden;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    }
+    .episode-detail { display: none; }
+    .has-episodes .streams-box { display: none; }
+    .has-episodes.episode-open .streams-box {
+      display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 420px; overflow-y: auto;
+      padding: 20px; background: color-mix(in srgb, var(--bg) 62%, transparent); backdrop-filter: blur(22px); border-left: 1px solid var(--border);
+    }
+    .has-episodes.episode-open { padding-right: 460px; }
+    .has-episodes .episode-detail { display: block; }
+    .has-episodes .streams-grid { grid-template-columns: 1fr; }
+    .episode-detail .episode-thumb { border-radius: 10px; margin: 14px 0 12px; }
+    .episode-detail p { color: var(--muted-strong); font-size: 0.86rem; line-height: 1.5; margin: 6px 0 0; }
+    @media (max-width: 899px) {
+      .player-lobby { padding: 0 16px 24px; }
+      .player-screen:not(:has(.player-stage.playing)) .player-topbar { padding: 12px 16px 24px; }
+      .has-episodes.episode-open { padding-right: 16px; }
+      .has-episodes.episode-open .streams-box { width: 100%; border-left: 0; background: var(--bg); }
+      .player-screen:not(:has(.player-stage.playing)):has(.episode-open) .player-topbar { display: none; }
+    }
+    @media (max-width: 520px) {
+      .episodes-list { grid-template-columns: 1fr 1fr; gap: 10px; }
+      .episodes-list .episode-overview { display: none; }
+    }
+    .streams-grid {
+      display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+    }
+    .stream-card {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    }
+    .stream-card[hidden] { display: none; }
+    #streamFilters { margin-bottom: 12px; }
+    #streamFilters:empty { display: none; }
+    .stream-addon-badge {
+      display: inline-block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.4px; color: var(--text); background: var(--accent-soft); border: 1px solid var(--accent-line); padding: 2px 8px; border-radius: 999px;
+    }
+    .stream-title { font-size: 0.88rem; line-height: 1.35; color: var(--text); word-break: break-word; }
+    .stream-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .player-error {
+      position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 4;
+      background: var(--panel-strong); backdrop-filter: blur(14px); border: 1px solid #ff7675; color: var(--text);
+      padding: 10px 16px; border-radius: 10px; font-size: 0.9rem; display: none; max-width: 90vw;
+    }
+    .player-error.notice { border-color: var(--border); }
+    .stream-card.failed { opacity: 0.6; }
+    .stream-failed-note { color: #ff7675; }
+    .next-card {
+      position: absolute; right: 24px; bottom: 84px; z-index: 5; display: none; width: min(340px, calc(100vw - 48px));
+      background: var(--panel-strong); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .next-card.active { display: block; }
+    .next-progress { height: 6px; margin: 10px 0; border-radius: 999px; background: var(--border); overflow: hidden; }
+    .next-progress div { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; }
+    .next-card.active .next-progress div { animation: next-fill linear both; }
+    @keyframes next-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .next-card strong { display: block; margin: 4px 0 12px; line-height: 1.35; }
+    .theme-menu { position: relative; }
+    .theme-menu > button { display: flex; align-items: center; gap: 8px; padding: 8px 14px; cursor: pointer; font-weight: 600; color: var(--muted); background: transparent; }
+    .theme-dot { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--glow)); }
+    .theme-panel {
+      position: absolute; right: 0; top: calc(100% + 10px); width: min(320px, calc(100vw - 32px)); padding: 16px;
+      background: color-mix(in srgb, var(--base-surface) 96%, transparent); border: 1px solid var(--border); border-radius: 14px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    }
+    .theme-panel h2 { margin: 0 0 10px; font-size: 0.95rem; }
+    .theme-options { display: grid; gap: 6px; margin-bottom: 16px; }
+    .theme-options button { display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer; }
+    .theme-options button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+    .theme-swatches { display: flex; margin-left: auto; }
+    .theme-swatches i { width: 18px; height: 18px; border-radius: 50%; margin-left: -5px; border: 2px solid var(--base-surface); }
+    .theme-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 0.88rem; }
+    .theme-field input[type="color"] { width: 46px; height: 28px; padding: 2px; cursor: pointer; }
+    .theme-field input[type="range"] { flex: 1; max-width: 150px; padding: 0; border: 0; background: none; accent-color: var(--accent); cursor: pointer; }
+  </style>
+  <script>
+    // Roda antes de desenhar a página para ela não piscar com as cores padrão.
+    const THEMES = {
+      stream4fun: { label: 'Stream4Fun', bg: '#0d1017', surface: '#1b2130', accent: '#7c6cf2', text: '#f1f3f5', glow: '#3b82f6' },
+      dracula: { label: 'Dracula', bg: '#282a36', surface: '#44475a', accent: '#bd93f9', text: '#f8f8f2', glow: '#ff79c6' },
+      mocha: { label: 'Catppuccin Mocha', bg: '#1e1e2e', surface: '#313244', accent: '#cba6f7', text: '#cdd6f4', glow: '#89b4fa' },
+      coffee: { label: 'Café', bg: '#1c1410', surface: '#3a2a20', accent: '#d19a6c', text: '#f3e9dc', glow: '#8b5e3c' },
+    };
+    const CUSTOM_THEME = 'custom';
+    const THEME_KEY = 'theme';
+    const DEFAULT_APPEARANCE = { theme: 'stream4fun', custom: null, opacity: 55 };
+
+    function loadAppearance() {
+      try {
+        return { ...DEFAULT_APPEARANCE, ...JSON.parse(localStorage.getItem(THEME_KEY)) };
+      } catch {
+        return { ...DEFAULT_APPEARANCE };
+      }
+    }
+
+    let appearance = loadAppearance();
+
+    function currentColors() {
+      return (appearance.theme === CUSTOM_THEME && appearance.custom) || THEMES[appearance.theme] || THEMES.stream4fun;
+    }
+
+    function isLightColor(hex) {
+      const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+      return (r * 299 + g * 587 + b * 114) / 1000 > 140;
+    }
+
+    function applyAppearance() {
+      const colors = currentColors();
+      const root = document.documentElement.style;
+      root.setProperty('--bg', colors.bg);
+      root.setProperty('--base-surface', colors.surface);
+      root.setProperty('--accent', colors.accent);
+      root.setProperty('--text', colors.text);
+      root.setProperty('--glow', colors.glow);
+      root.setProperty('--opacity', `${appearance.opacity}%`);
+      root.colorScheme = isLightColor(colors.bg) ? 'light' : 'dark';
+    }
+
+    applyAppearance();
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">Stream4Fun <span class="version">v{{version}}</span></div>
+    <nav class="tabs">
+      <button class="active" data-tab="movies" onclick="switchTab('movies')">Filmes &amp; Busca</button>
+      <button data-tab="recommendations" onclick="switchTab('recommendations')">Para você</button>
+      <button data-tab="addons" onclick="switchTab('addons')">Addons</button>
+      <button data-tab="downloads" onclick="switchTab('downloads')">Watchlist &amp; Downloads</button>
+    </nav>
+    <div class="theme-menu">
+      <button id="themeBtn" aria-expanded="false" aria-controls="themePanel" onclick="toggleThemePanel()"><span class="theme-dot"></span>Cores</button>
+      <div id="themePanel" class="theme-panel" hidden>
+        <h2>Tema</h2>
+        <div id="themeOptions" class="theme-options"></div>
+        <h2>Suas cores</h2>
+        <label class="theme-field">Fundo <input type="color" data-color="bg" oninput="editColor(this)" /></label>
+        <label class="theme-field">Painéis <input type="color" data-color="surface" oninput="editColor(this)" /></label>
+        <label class="theme-field">Destaque e botões <input type="color" data-color="accent" oninput="editColor(this)" /></label>
+        <label class="theme-field">Texto <input type="color" data-color="text" oninput="editColor(this)" /></label>
+        <label class="theme-field">Transparência <input id="opacityRange" type="range" min="0" max="80" oninput="editTransparency(this.value)" /></label>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ABA 1: FILMES E BUSCA -->
+    <section id="tab-movies" class="tab-panel active">
+      <div class="toolbar">
+        <input id="searchInput" placeholder="Buscar filme, série ou anime nos addons..." style="flex:1; min-width:220px;" onkeydown="if(event.key==='Enter') searchMovies()" />
+        <select id="typeFilter">
+          <option value="">Todos</option>
+          <option value="movie">Filmes</option>
+          <option value="series">Séries</option>
+          <option value="anime">Animes</option>
+        </select>
+        <button class="primary" onclick="searchMovies()">Buscar</button>
+        <select id="catalogSelect" onchange="loadSelectedCatalog()" style="min-width:210px;">
+          <option value="">Selecione um catálogo...</option>
+        </select>
+      </div>
+      <div id="moviesStatus"><small>Instale um addon na aba <strong>Addons</strong> para explorar catálogos e buscar filmes.</small></div>
+      <div id="moviesGrid" class="poster-grid" style="margin-top:14px;"></div>
+    </section>
+
+    <!-- ABA: RECOMENDAÇÕES -->
+    <section id="tab-recommendations" class="tab-panel">
+      <div class="card">
+        <form id="anilistForm" class="toolbar" style="margin:0;" onsubmit="event.preventDefault(); connectAniList()">
+          <label for="anilistUser" style="flex:1 1 220px;"><strong>Usar minha lista do AniList</strong><br /><small>Só o nome de usuário, sem senha. O perfil precisa ser público.</small></label>
+          <input id="anilistUser" placeholder="Seu usuário do AniList" autocomplete="off" maxlength="60" />
+          <button id="anilistBtn" class="primary">Conectar</button>
+        </form>
+        <div id="anilistConnected" class="toolbar" style="margin:0; justify-content:space-between;" hidden>
+          <span>AniList conectado: <strong id="anilistName"></strong></span>
+          <button class="ghost" onclick="disconnectAniList()">Desconectar</button>
+        </div>
+        <div id="anilistStatus" class="status-line" role="status"></div>
+      </div>
+      <div class="toolbar" style="justify-content:space-between;">
+        <small id="recommendationsHint"></small>
+        <button id="clearHistoryBtn" class="ghost" onclick="clearHistory()" hidden>Limpar histórico</button>
+      </div>
+      <div id="recommendationShelves"></div>
+    </section>
+
+    <!-- ABA 2: ADDONS -->
+    <section id="tab-addons" class="tab-panel">
+      <div class="card">
+        <h2>Instalar addon</h2>
+        <form class="toolbar" style="margin-bottom:0;" onsubmit="event.preventDefault(); installAddon()">
+          <input id="addonUrl" aria-label="Endereço do addon" placeholder="Cole o endereço do addon: https://.../manifest.json" style="flex:1; min-width:240px;" />
+          <button id="installBtn" class="primary">Instalar</button>
+        </form>
+        <div id="installStatus" class="status-line" role="status"></div>
+        <details>
+          <summary>Importar vários de uma vez (conta Stremio ou lista de endereços)</summary>
+          <p style="margin-top:0;"><small>O login do Stremio é pontual e a senha não é salva.</small></p>
+          <div class="toolbar">
+            <input id="stremioEmail" placeholder="E-mail do Stremio" style="flex:1; min-width:180px;" />
+            <input id="stremioPass" type="password" placeholder="Senha do Stremio" style="flex:1; min-width:160px;" />
+            <input id="stremioAuthKey" placeholder="Ou cole seu authKey (opcional)" style="flex:1; min-width:180px;" />
+            <button class="primary" onclick="importFromStremio()">Importar da conta</button>
+          </div>
+          <div class="toolbar" style="margin-bottom:0; align-items:flex-start;">
+            <textarea id="batchUrls" rows="3" placeholder="Ou cole vários endereços, um por linha" style="flex:1; min-width:240px; padding:9px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface-2); color:var(--text); font-family:inherit;"></textarea>
+            <button class="ghost" onclick="importBatchUrls()">Importar lista</button>
+          </div>
+          <div id="importStatus" class="status-line" role="status"></div>
+        </details>
+      </div>
+
+      <div class="addons-head">
+        <div class="addon-views">
+          <button id="installedViewBtn" aria-pressed="true" onclick="setAddonView('installed')">Meus addons</button>
+          <button id="discoverViewBtn" aria-pressed="false" onclick="setAddonView('discover')">Descobrir</button>
+        </div>
+        <div id="addonFilters" class="addon-filters"></div>
+      </div>
+      <div class="addon-search">
+        <input id="addonSearch" type="search" aria-label="Buscar addon" placeholder="Buscar por nome ou descrição" oninput="renderAddons()" />
+        <select id="addonTopic" aria-label="Conteúdo" onchange="renderAddons()"></select>
+        <select id="addonLanguage" aria-label="Idioma" onchange="renderAddons()"></select>
+      </div>
+      <div id="discoverTools" hidden>
+        <p style="margin-top:0;"><small>Addons públicos feitos por terceiros; instale só os de quem você confia. Para os que pedem configuração, abra "Configurar", copie o link gerado e cole no campo acima.</small></p>
+      </div>
+      <div id="addonsList" class="addons-grid"></div>
+    </section>
+
+    <!-- ABA 3: WATCHLIST & DOWNLOADS -->
+    <section id="tab-downloads" class="tab-panel">
+      <div class="card">
+        <h2>Watchlist (Monitoramento)</h2>
+        <div class="toolbar">
+          <input id="watchId" placeholder="ID (ex: tt123456)" />
+          <select id="watchType"><option value="movie">Filme</option><option value="series">Série</option><option value="anime">Anime</option></select>
+          <input id="watchTitle" placeholder="Título" />
+          <input id="watchQuality" placeholder="1080p" style="width:85px" />
+          <button class="primary" onclick="addWatch()">Monitorar</button>
+          <button class="ghost" onclick="runMonitor()">Verificar Addons Agora</button>
+        </div>
+        <ul id="watchList" class="list"></ul>
+      </div>
+      <div class="card">
+        <h2>Fila de Downloads</h2>
+        <ul id="downloadsList" class="list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- TELA DO FILME + PLAYER EM TELA INTEIRA -->
+  <div id="playerScreen" class="player-screen">
+    <div class="player-topbar">
+      <button class="back-btn" aria-label="Voltar" title="Voltar" onclick="goBack()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg></button>
+      <div class="only-playing" style="flex:1; min-width:0;">
+        <strong id="playerTitle" style="font-size:1.05rem;"></strong>
+        <div><small id="playerInfo"></small></div>
+      </div>
+      <div class="player-actions only-playing">
+        <button id="nextEpisodeBtn" class="player-action" aria-label="Próximo episódio" title="Próximo episódio" onclick="playNextEpisode()" style="display:none;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 7-10 7zM19 5v14" /></svg><span>Próximo episódio</span></button>
+        <button id="playerSettingsBtn" class="player-action" aria-label="Legendas e configurações" title="Legendas e configurações" aria-expanded="false" aria-controls="playerSettings" onclick="togglePlayerSettings()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></button>
+        <button class="player-action" aria-label="Tela cheia" title="Tela cheia" onclick="toggleFullscreen()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>
+      </div>
+    </div>
+    <div id="playerSettings" class="player-settings" hidden>
+      <h2>Legendas</h2>
+      <label class="setting">Idioma <select id="subtitleLanguage" onchange="chooseSubtitleLanguage(this.value)"></select></label>
+      <label id="subtitleVersionField" class="setting" hidden>Versão <select id="subtitleSelect" onchange="chooseSubtitleVersion()"></select></label>
+      <div class="setting">Sincronia
+        <span class="stepper">
+          <button aria-label="Adiantar legenda meio segundo" onclick="shiftSubtitles(-0.5)">−</button>
+          <output id="subtitleOffset">0 s</output>
+          <button aria-label="Atrasar legenda meio segundo" onclick="shiftSubtitles(0.5)">+</button>
+        </span>
+      </div>
+      <small class="setting-hint">Legenda atrasada em relação à fala: use −. Adiantada: use +.</small>
+      <h2>Aparência</h2>
+      <label class="setting">Tamanho <select data-subtitle-style="size" onchange="editSubtitleStyle(this)">
+        <option value="75">Pequena</option><option value="100">Normal</option><option value="130">Grande</option><option value="165">Muito grande</option>
+      </select></label>
+      <label class="setting">Cor <select data-subtitle-style="color" onchange="editSubtitleStyle(this)">
+        <option value="#ffffff">Branca</option><option value="#ffe066">Amarela</option><option value="#8be9fd">Azul-clara</option><option value="#a6e3a1">Verde-clara</option>
+      </select></label>
+      <label class="setting">Fundo <select data-subtitle-style="background" onchange="editSubtitleStyle(this)">
+        <option value="0">Sem fundo</option><option value="0.45">Suave</option><option value="0.85">Escuro</option>
+      </select></label>
+      <label class="setting">Posição <select data-subtitle-style="position" onchange="editSubtitleStyle(this)">
+        <option value="bottom">Embaixo</option><option value="raised">Um pouco acima</option><option value="top">No topo</option>
+      </select></label>
+      <h2>Vídeo</h2>
+      <label class="setting">Velocidade <select id="playbackRate" onchange="setPlaybackRate(this.value)">
+        <option value="0.75">0,75x</option><option value="1" selected>Normal</option><option value="1.25">1,25x</option><option value="1.5">1,5x</option><option value="2">2x</option>
+      </select></label>
+    </div>
+    <div id="playerStage" class="player-stage">
+      <div id="playerBackdrop" class="player-backdrop"></div>
+      <div class="player-shade"></div>
+      <div id="playerLobby" class="player-lobby">
+        <div class="detail-hero">
+          <h1 id="detailTitle"></h1>
+          <div id="detailInfo" class="detail-info"></div>
+          <p id="modalDesc"></p>
+          <div class="toolbar" style="margin-bottom:0;">
+            <button class="primary" id="modalWatchBtn">Monitorar / Baixar depois</button>
+            <input id="dlnaControlUrl" placeholder="URL controle DLNA da TV (opcional)" style="flex:1; min-width:200px;" />
+          </div>
+        </div>
+        <div class="episode-box">
+          <h2 id="episodesHeading" class="lobby-heading">Episódios</h2>
+          <div class="episodes-toolbar">
+            <select id="seasonSelect" aria-label="Temporada" onchange="renderEpisodes()"></select>
+            <input id="episodeFilter" type="search" aria-label="Filtrar episódios" placeholder="Nº ou nome do episódio" oninput="renderEpisodes()" />
+          </div>
+          <div id="episodesList" class="episodes-list"></div>
+        </div>
+        <div id="streamsBox" class="streams-box">
+          <div class="episode-detail">
+            <button class="back-btn" aria-label="Voltar aos episódios" title="Voltar aos episódios" onclick="closeEpisode()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg></button>
+            <div id="episodeDetail"></div>
+          </div>
+          <h2 class="lobby-heading">Streams disponíveis</h2>
+          <div id="streamFilters" class="addon-filters" aria-label="Filtrar streams por addon"></div>
+          <div id="modalStreams" class="streams-grid"></div>
+        </div>
+      </div>
+      <video id="videoPlayer" controls controlslist="nofullscreen" autoplay playsinline onended="offerNextEpisode()" onplay="cancelNextOffer()" onseeking="cancelNextOffer()"></video>
+      <div id="nextCard" class="next-card" role="status">
+        <small id="nextCountdown"></small>
+        <div class="next-progress" aria-hidden="true"><div id="nextProgressBar"></div></div>
+        <strong id="nextTitle"></strong>
+        <div class="stream-actions">
+          <button class="primary" onclick="playNextEpisode()">Assistir agora</button>
+          <button class="ghost" onclick="cancelNextOffer()">Cancelar</button>
+        </div>
+      </div>
+      <div id="playerError" class="player-error"></div>
+    </div>
+  </div>
+
+  <script async src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+  <script>
+    let catalogsCache = [];
+    let currentStreams = [];
+    let streamAddonFilter = '';
+    let openedTitle = null;
+    let streamsRequestId = 0;
+    let streamsAbort = null;
+    let gridRequestId = 0;
+    let playbackId = 0;
+    let sourceTimer = null;
+    let playingStream = null;
+    let nextOfferTimer = null;
+    const NEXT_EPISODE_DELAY_SECONDS = 10;
+    let detailRequestId = 0;
+    let episodeState = { videos: [], selectedId: null, mediaType: '', seriesName: '' };
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+    }
+
+    function saveAppearance(changes) {
+      appearance = { ...appearance, ...changes };
+      localStorage.setItem(THEME_KEY, JSON.stringify(appearance));
+      applyAppearance();
+      renderThemePanel();
+    }
+
+    function renderThemePanel() {
+      const options = appearance.custom
+        ? { ...THEMES, [CUSTOM_THEME]: { label: 'Personalizado', ...appearance.custom } } : THEMES;
+      document.getElementById('themeOptions').innerHTML = Object.entries(options).map(([name, theme]) => `
+        <button aria-pressed="${name === appearance.theme}" onclick="saveAppearance({ theme: '${name}' })">
+          ${escapeHtml(theme.label)}
+          <span class="theme-swatches">${[theme.bg, theme.surface, theme.accent, theme.glow]
+            .map(color => `<i style="background:${escapeHtml(color)}"></i>`).join('')}</span>
+        </button>`).join('');
+      const colors = currentColors();
+      document.querySelectorAll('#themePanel [data-color]').forEach(input => { input.value = colors[input.dataset.color]; });
+      document.getElementById('opacityRange').value = 100 - appearance.opacity;
+    }
+
+    // Editar uma cor parte do tema atual e guarda o resultado como "Personalizado".
+    function editColor(input) {
+      const { bg, surface, accent, text, glow } = currentColors();
+      const custom = { bg, surface, accent, text, glow, [input.dataset.color]: input.value };
+      saveAppearance({ theme: CUSTOM_THEME, custom });
+    }
+
+    function editTransparency(value) {
+      saveAppearance({ opacity: 100 - Number(value) });
+    }
+
+    function toggleThemePanel(open = document.getElementById('themePanel').hidden) {
+      document.getElementById('themePanel').hidden = !open;
+      document.getElementById('themeBtn').setAttribute('aria-expanded', open);
+      if (open) renderThemePanel();
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab-panel').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('nav.tabs button').forEach(el => el.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      document.querySelector(`nav.tabs button[data-tab="${name}"]`).classList.add('active');
+      if (name === 'addons') refreshAddons();
+      if (name === 'recommendations') loadRecommendations();
+    }
+
+    function renderMovies(items, emptyMsg) {
+      const grid = document.getElementById('moviesGrid');
+      const status = document.getElementById('moviesStatus');
+      if (!items || items.length === 0) {
+        grid.innerHTML = '';
+        status.innerHTML = `<div class="empty">${emptyMsg}</div>`;
+        return;
+      }
+      status.innerHTML = `<small>${items.length} título(s) encontrado(s)</small>`;
+      grid.innerHTML = items.map(movieCardHtml).join('');
+    }
+
+    function movieCardHtml(item) {
+      const name = escapeHtml(item.name);
+      const poster = item.poster
+        ? `<img src="${escapeHtml(item.poster)}" alt="${name}" loading="lazy" />`
+        : '<span>Sem pôster</span>';
+      return `
+        <article class="movie-card" data-item="${escapeHtml(JSON.stringify(item))}" onclick="openDetail(JSON.parse(this.dataset.item))">
+          <div class="poster-box">${poster}</div>
+          <div class="movie-info">
+            <div class="movie-title">${name}</div>
+            <div class="badge">${escapeHtml(item.type || item.media_type || '')}</div>
+          </div>
+        </article>`;
+    }
+
+    async function loadRecommendations() {
+      const container = document.getElementById('recommendationShelves');
+      const hint = document.getElementById('recommendationsHint');
+      if (!container.querySelector('.shelf')) container.innerHTML = '<small>Buscando recomendações...</small>';
+      const data = await fetch('/api/recommendations').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (!data) {
+        container.innerHTML = '<div class="empty">Não foi possível carregar as recomendações agora.</div>';
+        return;
+      }
+      renderAniListAccount(data);
+      const basedOn = [
+        data.has_history && 'no que você assistiu neste aparelho',
+        data.anilist_user && !data.anilist_unavailable && 'na sua lista do AniList',
+      ].filter(Boolean);
+      hint.textContent = basedOn.length
+        ? `Com base ${basedOn.join(' e ')}.`
+        : 'Assista a algo ou conecte seu AniList para receber sugestões parecidas com o seu gosto.';
+      document.getElementById('clearHistoryBtn').hidden = !data.has_history;
+      container.innerHTML = data.shelves.map(shelfHtml).join('')
+        || '<div class="empty">Nenhuma recomendação agora. Confira se Cinemeta e Anime Kitsu estão ativados em Addons.</div>';
+    }
+
+    function shelfHtml(shelf) {
+      return `<section class="shelf">
+        <div class="shelf-head"><h2>${escapeHtml(shelf.title)}</h2>${shelf.source ? `<small>${escapeHtml(shelf.source)}</small>` : ''}</div>
+        <div class="shelf-row">${shelf.items.map(movieCardHtml).join('')}</div>
+      </section>`;
+    }
+
+    function renderAniListAccount({ anilist_user: user, anilist_unavailable: unavailable }) {
+      document.getElementById('anilistForm').hidden = Boolean(user);
+      document.getElementById('anilistConnected').hidden = !user;
+      document.getElementById('anilistName').textContent = user || '';
+      if (unavailable) showStatus('anilistStatus', 'Não foi possível ler sua lista agora. Ela volta a aparecer quando o AniList responder.', true);
+    }
+
+    async function connectAniList() {
+      const input = document.getElementById('anilistUser');
+      const button = document.getElementById('anilistBtn');
+      // Aceita também o endereço do perfil colado inteiro.
+      const username = input.value.trim().replace(/^.*anilist\.co\/user\//i, '').replace(/[/?#].*$/, '');
+      if (!username) return;
+      button.disabled = true;
+      showStatus('anilistStatus', 'Lendo sua lista...');
+      const res = await fetch('/api/recommendations/anilist', {
+        method: 'PUT',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ username })
+      }).catch(() => null);
+      button.disabled = false;
+      if (!res?.ok) {
+        showStatus('anilistStatus', res?.status === 404
+          ? 'Usuário não encontrado ou perfil privado. Confira o nome e se o perfil está público no AniList.'
+          : 'O AniList não respondeu. Tente de novo em instantes.', true);
+        return;
+      }
+      input.value = '';
+      showStatus('anilistStatus', '');
+      await loadRecommendations();
+    }
+
+    async function disconnectAniList() {
+      await fetch('/api/recommendations/anilist', { method: 'DELETE' });
+      showStatus('anilistStatus', '');
+      await loadRecommendations();
+    }
+
+    async function clearHistory() {
+      if (!confirm('Apagar a lista do que você assistiu? As recomendações pessoais somem junto.')) return;
+      await fetch('/api/history', { method: 'DELETE' });
+      await loadRecommendations();
+    }
+
+    function recordHistory() {
+      if (!openedTitle) return;
+      fetch('/api/history', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(openedTitle)
+      }).catch(() => {});
+    }
+
+    function showGridLoading(message) {
+      document.getElementById('moviesStatus').innerHTML = `<small>${escapeHtml(message)}</small>`;
+      document.getElementById('moviesGrid').innerHTML = `
+        <div class="movie-card skeleton" aria-hidden="true">
+          <div class="poster-box"></div>
+          <div class="movie-info"><div class="line"></div></div>
+        </div>`.repeat(12);
+    }
+
+    // Respostas fora de ordem não podem sobrescrever o catálogo ou a busca mais recente.
+    async function loadGrid({ url, loadingMessage, emptyMessage, toItems }) {
+      const requestId = ++gridRequestId;
+      showGridLoading(loadingMessage);
+      const data = await fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (requestId !== gridRequestId) return;
+      renderMovies(data ? toItems(data) : [], data ? emptyMessage : 'Não foi possível carregar agora. Tente de novo.');
+    }
+
+    function renderCatalogSelect() {
+      const select = document.getElementById('catalogSelect');
+      const selected = select.value;
+      const byAddon = new Map();
+      catalogsCache.forEach((catalog, index) => {
+        byAddon.set(catalog.addon_name, [...(byAddon.get(catalog.addon_name) || []), { ...catalog, index }]);
+      });
+      const groups = [...byAddon].map(([addonName, catalogs]) => `<optgroup label="${escapeHtml(addonName)}">${catalogs
+        .map(c => `<option value="${c.index}">${escapeHtml(addonName)} — ${escapeHtml(c.catalog_name)} (${escapeHtml(c.media_type)})</option>`).join('')}</optgroup>`);
+
+      // Sem isto, um addon só de streams pareceria não ter sido instalado.
+      const streamOnly = installedAddons
+        .filter(a => a.enabled && a.resources.includes('stream') && !byAddon.has(a.name));
+      if (streamOnly.length) {
+        groups.push(`<optgroup label="Sem catálogo: aparecem ao abrir um filme ou episódio">${streamOnly
+          .map(a => `<option disabled>${escapeHtml(a.name)}</option>`).join('')}</optgroup>`);
+      }
+      const empty = catalogsCache.length ? '' : '<option value="">Nenhum catálogo disponível</option>';
+      select.innerHTML = empty + groups.join('');
+      if (catalogsCache[selected]) select.value = selected;
+    }
+
+    async function loadCatalogs() {
+      if (!catalogsCache.length) showGridLoading('Carregando catálogos...');
+      catalogsCache = await fetch('/api/catalogs').then(r => r.json());
+      renderCatalogSelect();
+      if (catalogsCache.length > 0 && !document.getElementById('searchInput').value.trim()) {
+        await loadSelectedCatalog();
+      } else if (catalogsCache.length === 0) {
+        renderMovies([], 'Instale um addon na aba Addons para exibir os filmes e séries.');
+      }
+    }
+
+    async function loadSelectedCatalog() {
+      const idx = document.getElementById('catalogSelect').value;
+      if (idx === '' || !catalogsCache[idx]) return;
+      const c = catalogsCache[idx];
+      await loadGrid({
+        url: `/api/addons/${encodeURIComponent(c.addon_id)}/catalog/${encodeURIComponent(c.media_type)}/${encodeURIComponent(c.catalog_id)}`,
+        loadingMessage: 'Carregando catálogo...',
+        emptyMessage: 'Este catálogo está vazio.',
+        toItems: data => (data.metas || []).map(m => ({ ...m, addon_id: c.addon_id })),
+      });
+    }
+
+    async function searchMovies() {
+      const q = document.getElementById('searchInput').value.trim();
+      if (!q) return loadSelectedCatalog();
+      const type = document.getElementById('typeFilter').value;
+      await loadGrid({
+        url: `/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`,
+        loadingMessage: `Buscando "${q}"...`,
+        emptyMessage: `Nenhum resultado para "${escapeHtml(q)}".`,
+        toItems: data => data.items || [],
+      });
+    }
+
+    function setBackdrop(url) {
+      const el = document.getElementById('playerBackdrop');
+      const requestId = detailRequestId;
+      el.classList.remove('loaded');
+      if (!url) return;
+      const image = new Image();
+      image.onload = () => {
+        if (requestId !== detailRequestId) return;
+        el.style.backgroundImage = `url("${new URL(url, location.href).href}")`;
+        el.classList.add('loaded');
+      };
+      image.src = url;
+    }
+
+    const MEDIA_TYPE_LABELS = { movie: 'Filme', series: 'Série', anime: 'Anime' };
+
+    async function openDetail(item) {
+      const mediaType = item.type || item.media_type || 'movie';
+      document.getElementById('playerTitle').textContent = item.name;
+      document.getElementById('detailTitle').textContent = item.name;
+      document.getElementById('detailInfo').textContent = MEDIA_TYPE_LABELS[mediaType] || mediaType;
+      document.getElementById('playerLobby').scrollTop = 0;
+      const requestId = ++detailRequestId;
+      document.getElementById('modalDesc').textContent = item.description || 'Carregando detalhes...';
+      document.getElementById('modalStreams').innerHTML = '<small>Buscando streams...</small>';
+      resetEpisodes();
+      openedTitle = {
+        media_id: item.id, media_type: mediaType, name: item.name, addon_id: item.addon_id || null,
+        poster: item.poster || null, background: item.background || null,
+      };
+      document.getElementById('playerStage').classList.remove('playing');
+      document.getElementById('playerError').style.display = 'none';
+      setBackdrop(item.background);
+
+      document.getElementById('modalWatchBtn').onclick = async () => {
+        await fetch('/api/watchlist', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ media_id: item.id, media_type: mediaType, title: item.name, preferred_quality: '1080p' })
+        });
+        refreshLists();
+        alert('Adicionado à Watchlist!');
+      };
+
+      document.getElementById('playerScreen').classList.add('active');
+
+      // Só títulos de outra base (ex.: Kitsu) precisam esperar os detalhes, que trazem o id do IMDb.
+      const hasImdbId = item.id.startsWith('tt');
+      if (mediaType === 'movie' && hasImdbId) loadStreamsFor({ mediaType, id: item.id, title: item.name });
+
+      const meta = await fetchMeta(item, mediaType);
+      if (requestId !== detailRequestId) return;
+
+      const genres = Array.isArray(meta.genres) ? meta.genres : [];
+      openedTitle.genres = genres;
+      openedTitle.is_anime = genres.includes('Animation') && String(meta.country || '').includes('Japan');
+      openedTitle.poster ||= meta.poster || null;
+
+      const background = meta.background || item.background || meta.poster || item.poster;
+      if (background !== item.background) setBackdrop(background);
+      document.getElementById('modalDesc').textContent = meta.description || item.description || 'Sem descrição disponível.';
+
+      const alternateId = hasImdbId ? null : meta.imdb_id;
+      if (mediaType === 'movie') {
+        if (!hasImdbId) loadStreamsFor({ mediaType, id: item.id, alternateId, title: item.name });
+        return;
+      }
+      const videos = Array.isArray(meta.videos) ? meta.videos : [];
+      if (videos.length) showEpisodes(videos, mediaType, item.name, meta.defaultSeason);
+      else loadStreamsFor({ mediaType, id: item.id, alternateId, title: item.name });
+    }
+
+    async function fetchMeta(item, mediaType) {
+      if (!item.addon_id) return {};
+      try {
+        const res = await fetch(`/api/addons/${encodeURIComponent(item.addon_id)}/meta/${encodeURIComponent(mediaType)}/${encodeURIComponent(item.id)}`);
+        return res.ok ? ((await res.json()).meta || {}) : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function stopPlayback() {
+      playbackId++;
+      playingStream = null;
+      cancelNextOffer();
+      subtitlesAbort?.abort();
+      const video = document.getElementById('videoPlayer');
+      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
+      clearTimeout(sourceTimer);
+      togglePlayerSettings(false);
+      keepControlsVisible();
+      setSubtitleOffset(0);
+      video.onerror = null;
+      video.onloadeddata = null;
+      video.pause();
+      video.removeAttribute('src');
+      video.querySelectorAll('track').forEach(t => t.remove());
+      video.load();
+      document.getElementById('playerStage').classList.remove('playing');
+      document.getElementById('nextEpisodeBtn').style.display = 'none';
+      document.getElementById('playerError').style.display = 'none';
+    }
+
+    function nextEpisode() {
+      const { videos, selectedId } = episodeState;
+      const current = videos.findIndex(v => v.id === selectedId);
+      const next = videos[current + 1];
+      if (current < 0 || !next || isUpcoming(next)) return null;
+      // Depois do último especial não há continuação natural na primeira temporada.
+      if (seasonOf(videos[current]) === 0 && seasonOf(next) !== 0) return null;
+      return next;
+    }
+
+    const streamWords = stream => new Set(`${stream.name || ''} ${stream.title || ''}`.toLowerCase().split(/\s+/).filter(Boolean));
+
+    // Do mais parecido para o menos, para manter idioma e qualidade ao trocar de fonte ou episódio.
+    function rankBySimilarity(streams, reference) {
+      const wanted = streamWords(reference);
+      const similarity = stream => {
+        const words = streamWords(stream);
+        const shared = [...words].filter(w => wanted.has(w)).length;
+        const sameAddon = stream.addonId === reference.addonId ? 1 : 0;
+        return sameAddon + shared / (new Set([...words, ...wanted]).size || 1);
+      };
+      return streams
+        .filter(s => s.url && !s.failed)
+        .map(stream => ({ stream, score: similarity(stream) }))
+        .sort((a, b) => b.score - a.score)
+        .map(({ stream }) => stream);
+    }
+
+    function findSimilarStream(streams, previous) {
+      return rankBySimilarity(streams.filter(s => s.addonId === previous.addonId), previous)[0];
+    }
+
+    function playNextEpisode() {
+      const next = nextEpisode();
+      const previous = playingStream;
+      if (!next || !previous) return;
+      stopPlayback();
+      const lobbyId = playbackId;
+      selectEpisode(next.id, streams => {
+        // Só toca sozinho se o usuário não escolheu outro stream enquanto carregava.
+        if (lobbyId !== playbackId) return;
+        const match = findSimilarStream(streams, previous);
+        if (match) playStream(match);
+      });
+    }
+
+    function offerNextEpisode() {
+      const next = nextEpisode();
+      if (!next || !playingStream) return;
+      cancelNextOffer();
+      let remaining = NEXT_EPISODE_DELAY_SECONDS;
+      const countdown = document.getElementById('nextCountdown');
+      const showRemaining = () => { countdown.textContent = `Próximo episódio em ${remaining}s`; };
+      showRemaining();
+      document.getElementById('nextTitle').textContent = [episodeTag(next), episodeTitle(next)].filter(Boolean).join(' ');
+      document.getElementById('nextProgressBar').style.animationDuration = `${NEXT_EPISODE_DELAY_SECONDS}s`;
+      document.getElementById('nextCard').classList.add('active');
+      nextOfferTimer = setInterval(() => {
+        remaining--;
+        if (remaining <= 0) playNextEpisode();
+        else showRemaining();
+      }, 1000);
+    }
+
+    function cancelNextOffer() {
+      clearInterval(nextOfferTimer);
+      nextOfferTimer = null;
+      document.getElementById('nextCard').classList.remove('active');
+    }
+
+    function resetEpisodes() {
+      streamAddonFilter = '';
+      episodeState = { videos: [], selectedId: null, mediaType: '', seriesName: '' };
+      document.getElementById('playerLobby').classList.remove('has-episodes', 'episode-open');
+      document.getElementById('episodesList').innerHTML = '';
+      document.getElementById('episodeFilter').value = '';
+    }
+
+    const seasonOf = video => video.season ?? 1;
+
+    function seasonLabel(season, count) {
+      const name = season === 0 ? 'Especiais' : `Temporada ${season}`;
+      return `${name} (${count} ep.)`;
+    }
+
+    function episodeTag(video) {
+      return video.episode == null ? '' : `T${seasonOf(video)}:E${video.episode}`;
+    }
+
+    function episodeTitle(video) {
+      return video.title || (video.episode == null ? video.id : `Episódio ${video.episode}`);
+    }
+
+    function isUpcoming(video) {
+      return Boolean(video.released) && new Date(video.released) > new Date();
+    }
+
+    function formatReleaseDate(video) {
+      const date = new Date(video.released || '');
+      if (Number.isNaN(date.getTime())) return '';
+      const label = date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+      return isUpcoming(video) ? `Estreia em ${label}` : label;
+    }
+
+    function showEpisodes(videos, mediaType, seriesName, defaultSeason) {
+      const sorted = [...videos].sort((a, b) => seasonOf(a) - seasonOf(b) || (a.episode ?? 0) - (b.episode ?? 0));
+      episodeState = { videos: sorted, selectedId: null, mediaType, seriesName };
+
+      const counts = new Map();
+      sorted.forEach(v => counts.set(seasonOf(v), (counts.get(seasonOf(v)) || 0) + 1));
+      // Especiais (temporada 0) vão para o fim para a série abrir na primeira temporada regular.
+      const seasons = [...counts.keys()].sort((a, b) => (a === 0) - (b === 0) || a - b);
+
+      document.getElementById('seasonSelect').innerHTML = seasons
+        .map(s => `<option value="${s}">${seasonLabel(s, counts.get(s))}</option>`).join('');
+      if (counts.has(defaultSeason)) document.getElementById('seasonSelect').value = defaultSeason;
+      document.getElementById('episodesHeading').textContent = `Episódios (${sorted.length})`;
+      document.getElementById('playerLobby').classList.add('has-episodes');
+      renderEpisodes();
+    }
+
+    function visibleEpisodes() {
+      const season = Number(document.getElementById('seasonSelect').value);
+      const query = document.getElementById('episodeFilter').value.trim().toLowerCase();
+      const inSeason = episodeState.videos.filter(v => seasonOf(v) === season);
+      if (!query) return inSeason;
+      if (/^\d+$/.test(query)) return inSeason.filter(v => String(v.episode ?? '').startsWith(query));
+      return inSeason.filter(v => episodeTitle(v).toLowerCase().includes(query));
+    }
+
+    function episodeThumbHtml(video) {
+      const number = escapeHtml(video.episode ?? '–');
+      const content = video.thumbnail
+        ? `<img src="${escapeHtml(video.thumbnail)}" alt="" loading="lazy" data-fallback="${number}" onerror="this.replaceWith(this.dataset.fallback)" />`
+        : number;
+      return `<span class="episode-thumb">${content}</span>`;
+    }
+
+    function episodeDetails(video) {
+      return [episodeTag(video), formatReleaseDate(video)].filter(Boolean).join(' • ');
+    }
+
+    function episodeCardHtml(video) {
+      const active = video.id === episodeState.selectedId;
+      return `<button class="episode-card ${active ? 'active' : ''}" aria-pressed="${active}" data-ep-id="${escapeHtml(video.id)}" onclick="selectEpisode(this.dataset.epId)">
+        ${episodeThumbHtml(video)}
+        <span class="episode-text">
+          <div class="episode-title">${escapeHtml(episodeTitle(video))}</div>
+          <div class="episode-meta">${escapeHtml(episodeDetails(video))}</div>
+          ${video.overview ? `<div class="episode-overview">${escapeHtml(video.overview)}</div>` : ''}
+        </span>
+      </button>`;
+    }
+
+    function renderEpisodes() {
+      document.getElementById('episodesList').innerHTML = visibleEpisodes().map(episodeCardHtml).join('')
+        || '<div class="empty">Nenhum episódio encontrado nesta temporada.</div>';
+    }
+
+    function markActiveEpisode() {
+      document.querySelectorAll('#episodesList .episode-card').forEach(card => {
+        const active = card.dataset.epId === episodeState.selectedId;
+        card.classList.toggle('active', active);
+        card.setAttribute('aria-pressed', active);
+        if (active) card.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
+    function showEpisodeSeason(video) {
+      const select = document.getElementById('seasonSelect');
+      if (Number(select.value) === seasonOf(video)) return;
+      select.value = seasonOf(video);
+      document.getElementById('episodeFilter').value = '';
+      renderEpisodes();
+    }
+
+    function selectEpisode(id, onStreams) {
+      const video = episodeState.videos.find(v => v.id === id);
+      if (!video) return;
+      episodeState.selectedId = id;
+
+      document.getElementById('episodeDetail').innerHTML = `
+        ${episodeThumbHtml(video)}
+        <div class="episode-title" style="font-size:1.1rem;">${escapeHtml(episodeTitle(video))}</div>
+        <div class="episode-meta">${escapeHtml(episodeDetails(video))}</div>
+        ${video.overview ? `<p>${escapeHtml(video.overview)}</p>` : ''}`;
+      document.getElementById('playerLobby').classList.add('episode-open');
+      document.getElementById('streamsBox').scrollTop = 0;
+      showEpisodeSeason(video);
+      markActiveEpisode();
+
+      const fullTitle = [episodeState.seriesName, episodeTag(video), episodeTitle(video)].filter(Boolean).join(' - ');
+      loadStreamsFor({ mediaType: episodeState.mediaType, id, alternateId: video.alternateId, title: fullTitle }, onStreams);
+    }
+
+    function closeEpisode() {
+      cancelStreamsRequest();
+      episodeState.selectedId = null;
+      document.getElementById('playerLobby').classList.remove('episode-open');
+      markActiveEpisode();
+    }
+
+    // Cada linha da resposta traz os streams de um addon, assim que ele responde.
+    async function readJsonLines(url, signal, onLine) {
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        const lines = (buffer + value).split('\n');
+        buffer = lines.pop();
+        lines.filter(Boolean).forEach(line => onLine(JSON.parse(line)));
+      }
+    }
+
+    function cancelStreamsRequest() {
+      streamsRequestId++;
+      streamsAbort?.abort();
+    }
+
+    function liveUrl(resource, { mediaType, id, alternateId }) {
+      const alternate = alternateId ? `?alt=${encodeURIComponent(alternateId)}` : '';
+      return `/api/${resource}/${encodeURIComponent(mediaType)}/${encodeURIComponent(id)}/live${alternate}`;
+    }
+
+    async function loadStreamsFor(media, onStreams = () => {}) {
+      // Addons lentos podem responder fora de ordem; só a última seleção pode atualizar a tela.
+      cancelStreamsRequest();
+      const requestId = streamsRequestId;
+      streamsAbort = new AbortController();
+      currentStreams = [];
+      applyStreamFilter();
+      const container = document.getElementById('modalStreams');
+      container.innerHTML = '<small id="streamsStatus">Buscando streams nos addons...</small>';
+      const status = document.getElementById('streamsStatus');
+
+      const addBatch = ({ streams }) => {
+        if (requestId !== streamsRequestId) return;
+        const batch = streams.map(s => ({
+          ...s, mediaType: media.mediaType, mediaId: media.id, alternateId: media.alternateId, mediaTitle: media.title,
+        }));
+        const offset = currentStreams.length;
+        currentStreams.push(...batch);
+        const cardsHtml = playable => batch
+          .map((s, i) => (Boolean(s.url) === playable ? streamCardHtml(s, offset + i) : '')).join('');
+        // Os que tocam ficam no topo; entram depois dos já exibidos para não deslocar botões sob o cursor.
+        const firstUnplayable = container.querySelector('.stream-card.unplayable') || status;
+        firstUnplayable.insertAdjacentHTML('beforebegin', cardsHtml(true));
+        status.insertAdjacentHTML('beforebegin', cardsHtml(false));
+        applyStreamFilter();
+        status.textContent = 'Buscando em mais addons...';
+        onStreams(batch);
+      };
+
+      const failed = await readJsonLines(liveUrl('streams', media), streamsAbort.signal, addBatch).then(() => false, () => true);
+      if (requestId !== streamsRequestId) return;
+      if (currentStreams.length) status.remove();
+      else status.textContent = failed ? 'Não foi possível buscar os streams.' : 'Nenhum stream encontrado nos addons instalados.';
+    }
+
+    function setStreamAddonFilter(addonId) {
+      streamAddonFilter = addonId;
+      applyStreamFilter();
+    }
+
+    // A escolha vale para os próximos episódios; sem resultados desse addon, mostra todos.
+    function applyStreamFilter() {
+      const addons = new Map();
+      currentStreams.forEach(({ addonId, addonName }) => {
+        addons.set(addonId, { name: addonName, count: (addons.get(addonId)?.count || 0) + 1 });
+      });
+      const active = addons.has(streamAddonFilter) ? streamAddonFilter : '';
+      const chip = (id, label, count) => `<button data-addon="${escapeHtml(id)}" aria-pressed="${id === active}" onclick="setStreamAddonFilter(this.dataset.addon)">${escapeHtml(label)} (${count})</button>`;
+      document.getElementById('streamFilters').innerHTML = addons.size < 2 ? ''
+        : chip('', 'Todos', currentStreams.length) + [...addons].map(([id, a]) => chip(id, a.name, a.count)).join('');
+      document.querySelectorAll('#modalStreams .stream-card').forEach(card => {
+        card.hidden = Boolean(active) && card.dataset.addon !== active;
+      });
+    }
+
+    function streamCardHtml(stream, idx) {
+      const badge = stream.addonName ? `<span class="stream-addon-badge">${escapeHtml(stream.addonName)}</span>` : '';
+      const footer = stream.url
+        ? `<div class="stream-actions">
+            <button class="primary" onclick="playStream(currentStreams[${idx}])">Assistir</button>
+            <button class="ghost" onclick="downloadStream(currentStreams[${idx}])">Baixar</button>
+            <button class="ghost" onclick="castStream(currentStreams[${idx}])">Enviar TV</button>
+          </div>`
+        : stream.infoHash ? '<small>Torrent — o player ainda não toca este tipo</small>' : "";
+      return `<div class="stream-card ${stream.url ? '' : 'unplayable'}" data-index="${idx}" data-addon="${escapeHtml(stream.addonId)}">
+        <div>
+          ${badge}
+          <div class="stream-title" style="margin-top:8px;">${escapeHtml(stream.title || stream.name || 'Stream')}</div>
+        </div>
+        ${footer}
+      </div>`;
+    }
+
+    const SOURCE_TIMEOUT_MS = 25000;
+
+    function showPlayerMessage(text, isNotice = false) {
+      const box = document.getElementById('playerError');
+      box.textContent = text;
+      box.classList.toggle('notice', isNotice);
+      box.dataset.kind = '';
+      box.style.display = 'block';
+    }
+
+    function markStreamFailed(stream) {
+      stream.failed = true;
+      const card = document.querySelector(`#modalStreams .stream-card[data-index="${currentStreams.indexOf(stream)}"]`);
+      if (!card || card.classList.contains('failed')) return;
+      card.classList.add('failed');
+      card.insertAdjacentHTML('beforeend', '<small class="stream-failed-note">Não funcionou agora</small>');
+    }
+
+    // Fontes de terceiros caem com frequência: passa para a próxima em vez de parar na primeira.
+    async function handlePlaybackFailure(playbackUrl) {
+      const failed = playingStream;
+      if (!failed) {
+        showPlayerMessage('Não foi possível reproduzir este arquivo. Ele pode estar incompleto ou em um formato que o navegador não abre.');
+        return;
+      }
+      const resumeAt = document.getElementById('videoPlayer').currentTime || 0;
+      markStreamFailed(failed);
+      const next = rankBySimilarity(currentStreams, failed)[0];
+      if (next) {
+        playStream(next, resumeAt);
+        showPlayerMessage('A fonte não respondeu. Tentando a próxima...', true);
+        return;
+      }
+      const currentPlayback = playbackId;
+      const responds = await sourceResponds(playbackUrl);
+      if (currentPlayback !== playbackId) return;
+      showPlayerMessage(responds
+        ? 'O navegador não reproduz o formato deste vídeo (ex: MKV ou HEVC). Use o botão Baixar para abrir em outro player.'
+        : 'Nenhuma fonte respondeu agora. Tente mais tarde ou escolha outro título.');
+    }
+
+    async function sourceResponds(playbackUrl) {
+      const abort = new AbortController();
+      try {
+        const res = await fetch(playbackUrl, { headers: { Range: 'bytes=0-1' }, signal: abort.signal });
+        return res.ok && !/html|json/.test(res.headers.get('content-type') || '');
+      } catch {
+        return false;
+      } finally {
+        abort.abort();
+      }
+    }
+
+    function playStream(stream, resumeAt = 0) {
+      const { url, mediaTitle, mediaType, mediaId, alternateId } = stream;
+      const playback = playMedia('/api/proxy-stream?url=' + encodeURIComponent(url), mediaTitle, mediaType, mediaId, url, alternateId, resumeAt);
+      playingStream = stream;
+      document.getElementById('nextEpisodeBtn').style.display = nextEpisode() ? 'inline-flex' : 'none';
+      return playback;
+    }
+
+    let hlsInstance = null;
+    const APP_SUBTITLE_SELECTOR = 'track[data-app-subtitle]';
+
+    function playHls(video, playbackUrl, onFatalError) {
+      // O navegador liga closed captions embutidos sozinho, mesmo com "Sem legenda" escolhido.
+      const hls = new Hls({ enableCEA708Captions: false });
+      hlsInstance = hls;
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal || hls !== hlsInstance) return;
+        hls.destroy();
+        hlsInstance = null;
+        onFatalError();
+      });
+      // As legendas embutidas começam desligadas (seguem no menu do vídeo): quem manda é o seletor do app.
+      // Desligar só depois da primeira troca, que é quando a biblioteca ativa a faixa padrão.
+      hls.once(Hls.Events.SUBTITLE_TRACK_SWITCH, () => setTimeout(() => {
+        if (hls === hlsInstance) hls.subtitleTrack = -1;
+      }));
+      hls.loadSource(playbackUrl);
+      hls.attachMedia(video);
+    }
+
+    // O navegador exibe todas as faixas ativas ao mesmo tempo; a do app tem prioridade sobre as embutidas.
+    function hideEmbeddedSubtitles() {
+      const video = document.getElementById('videoPlayer');
+      const own = video.querySelector(APP_SUBTITLE_SELECTOR)?.track;
+      if (own?.mode !== 'showing') return;
+      [...video.textTracks].filter(t => t !== own && t.mode === 'showing').forEach(t => { t.mode = 'disabled'; });
+    }
+
+    function playMedia(playbackUrl, title, mediaType, mediaId, rawUrl, alternateId, resumeAt = 0) {
+      const screen = document.getElementById('playerScreen');
+      const stage = document.getElementById('playerStage');
+      const video = document.getElementById('videoPlayer');
+      stopPlayback();
+      const currentPlayback = playbackId;
+      document.getElementById('playerTitle').textContent = title;
+      document.getElementById('playerInfo').textContent = rawUrl ? 'Reproduzindo via proxy local' : 'Reproduzindo arquivo local';
+      stage.classList.add('playing');
+      keepControlsVisible();
+
+      const fail = () => {
+        if (currentPlayback !== playbackId) return;
+        clearTimeout(sourceTimer);
+        handlePlaybackFailure(playbackUrl);
+      };
+      sourceTimer = setTimeout(fail, SOURCE_TIMEOUT_MS);
+      video.onloadeddata = () => {
+        clearTimeout(sourceTimer);
+        document.getElementById('playerError').style.display = 'none';
+        if (resumeAt > 5) video.currentTime = resumeAt;
+        setPlaybackRate(document.getElementById('playbackRate').value);
+        recordHistory();
+      };
+      const canPlayHls = Boolean(window.Hls && Hls.isSupported());
+      const isHls = (rawUrl || playbackUrl).toLowerCase().includes('.m3u8');
+      if (isHls && canPlayHls) {
+        playHls(video, playbackUrl, fail);
+      } else {
+        // Alguns addons entregam HLS em endereços sem ".m3u8"; só dá para saber quando o vídeo falha.
+        video.onerror = () => {
+          video.onerror = null;
+          if (rawUrl && canPlayHls) playHls(video, playbackUrl, fail);
+          else fail();
+        };
+        video.src = playbackUrl;
+      }
+
+      screen.classList.add('active');
+      if (screen.requestFullscreen) {
+        screen.requestFullscreen().catch(() => {});
+      }
+
+      loadSubtitles({ mediaType, id: mediaId, alternateId });
+    }
+
+    const BRAZILIAN = 'pob';
+    const PORTUGUESE = 'por';
+    const SUBTITLES_OFF = 'off';
+    const SUBTITLE_LANGUAGE_KEY = 'subtitleLanguage';
+    const PRIORITY_LANGUAGES = [BRAZILIAN, PORTUGUESE, 'eng'];
+    const LANGUAGE_CODES = { pt: PORTUGUESE, en: 'eng', es: 'spa', fr: 'fra', de: 'deu', it: 'ita', ja: 'jpn' };
+    const languageNames = new Intl.DisplayNames('pt-BR', { type: 'language' });
+    let subtitlesAbort = null;
+    let subtitleState = { items: [], language: '', chosenByUser: false, loading: false };
+
+    // Cada addon usa um padrão: "pob", "pt-BR", "por", "pt", "Portuguese (Brazil)"...
+    function normalizeLanguage(raw) {
+      const lang = String(raw || '').trim().toLowerCase().replace('_', '-');
+      if (/^(pob|ptbr|pt-br|por-br)$/.test(lang) || /portugu.*bra[sz]|bra[sz]il/.test(lang)) return BRAZILIAN;
+      if (/^portugu|^pt-pt$/.test(lang)) return PORTUGUESE;
+      return LANGUAGE_CODES[lang] || lang || 'und';
+    }
+
+    function languageLabel(language) {
+      if (language === BRAZILIAN) return 'Português (Brasil)';
+      if (language === PORTUGUESE) return 'Português';
+      try {
+        const name = languageNames.of(language);
+        return name.charAt(0).toUpperCase() + name.slice(1);
+      } catch {
+        return language;
+      }
+    }
+
+    function availableLanguages() {
+      const rank = language => (PRIORITY_LANGUAGES.indexOf(language) + 1) || PRIORITY_LANGUAGES.length + 1;
+      return [...new Set(subtitleState.items.map(s => s.language))]
+        .sort((a, b) => rank(a) - rank(b) || languageLabel(a).localeCompare(languageLabel(b), 'pt-BR'));
+    }
+
+    function preferredLanguage(available) {
+      const saved = localStorage.getItem(SUBTITLE_LANGUAGE_KEY) || BRAZILIAN;
+      if (saved === SUBTITLES_OFF) return '';
+      if (available.includes(saved)) return saved;
+      const otherPortuguese = { [BRAZILIAN]: PORTUGUESE, [PORTUGUESE]: BRAZILIAN }[saved];
+      return available.includes(otherPortuguese) ? otherPortuguese : '';
+    }
+
+    function renderSubtitleOptions() {
+      const { items, language, loading } = subtitleState;
+      const emptyLabel = loading && !items.length ? 'Buscando legendas...'
+        : items.length ? 'Sem legenda' : 'Nenhuma legenda encontrada';
+      const count = lang => items.filter(s => s.language === lang).length;
+      const languageSelect = document.getElementById('subtitleLanguage');
+      languageSelect.innerHTML = `<option value="">${emptyLabel}</option>` + availableLanguages()
+        .map(l => `<option value="${escapeHtml(l)}">${escapeHtml(languageLabel(l))} (${count(l)})</option>`).join('');
+      languageSelect.value = language;
+
+      const versionSelect = document.getElementById('subtitleSelect');
+      const selectedUrl = versionSelect.value;
+      const versions = items.filter(s => s.language === language);
+      document.getElementById('subtitleVersionField').hidden = versions.length === 0;
+      versionSelect.innerHTML = versions
+        .map((s, i) => `<option value="${escapeHtml(s.url)}">Versão ${i + 1} — ${escapeHtml(s.addonName || 'addon')}</option>`).join('');
+      if (versions.some(s => s.url === selectedUrl)) versionSelect.value = selectedUrl;
+    }
+
+    function setSubtitleLanguage(language) {
+      if (subtitleState.language === language) return;
+      subtitleState.language = language;
+      renderSubtitleOptions();
+      applySubtitle();
+    }
+
+    function chooseSubtitleLanguage(language) {
+      subtitleState.chosenByUser = true;
+      localStorage.setItem(SUBTITLE_LANGUAGE_KEY, language || SUBTITLES_OFF);
+      setSubtitleLanguage(language);
+    }
+
+    function chooseSubtitleVersion() {
+      subtitleState.chosenByUser = true;
+      applySubtitle();
+    }
+
+    async function loadSubtitles(media) {
+      const currentPlayback = playbackId;
+      subtitleState = { items: [], language: '', chosenByUser: false, loading: Boolean(media.mediaType && media.id) };
+      renderSubtitleOptions();
+      if (!subtitleState.loading) return;
+
+      const addBatch = ({ subtitles }) => {
+        if (currentPlayback !== playbackId) return;
+        const known = new Set(subtitleState.items.map(s => s.url));
+        const fresh = subtitles.filter(s => !known.has(s.url));
+        subtitleState.items.push(...fresh.map(s => ({ ...s, language: normalizeLanguage(s.lang) })));
+        renderSubtitleOptions();
+        if (!subtitleState.chosenByUser) setSubtitleLanguage(preferredLanguage(availableLanguages()));
+      };
+
+      subtitlesAbort = new AbortController();
+      await readJsonLines(liveUrl('subtitles', media), subtitlesAbort.signal, addBatch).catch(() => {});
+      if (currentPlayback !== playbackId) return;
+      subtitleState.loading = false;
+      renderSubtitleOptions();
+    }
+
+    function applySubtitle() {
+      const video = document.getElementById('videoPlayer');
+      const errBox = document.getElementById('playerError');
+      video.querySelectorAll(APP_SUBTITLE_SELECTOR).forEach(t => t.remove());
+      if (errBox.dataset.kind === 'subtitle') errBox.style.display = 'none';
+      const url = document.getElementById('subtitleSelect').value;
+      if (!subtitleState.language || !url) return;
+
+      const track = document.createElement('track');
+      track.kind = 'subtitles';
+      track.dataset.appSubtitle = '';
+      track.label = languageLabel(subtitleState.language);
+      track.srclang = subtitleState.language === BRAZILIAN ? 'pt-BR' : subtitleState.language;
+      track.src = '/api/proxy-subtitle?url=' + encodeURIComponent(url);
+      track.onload = applyCueLayout;
+      track.onerror = () => {
+        if (!track.isConnected) return;
+        showPlayerMessage('Esta legenda não carregou. Escolha outra versão.');
+        errBox.dataset.kind = 'subtitle';
+      };
+      video.appendChild(track);
+      track.track.mode = 'showing';
+    }
+
+    const SUBTITLE_STYLE_KEY = 'subtitleStyle';
+    const DEFAULT_SUBTITLE_STYLE = { size: '100', color: '#ffffff', background: '0.45', position: 'bottom' };
+    // Linhas contadas a partir do topo (positivas) ou da base (negativas) do vídeo.
+    const CUE_LINES = { bottom: 'auto', raised: -3, top: 1 };
+    let subtitleOffsetSeconds = 0;
+    let subtitleStyle = loadSubtitleStyle();
+
+    function loadSubtitleStyle() {
+      try {
+        return { ...DEFAULT_SUBTITLE_STYLE, ...JSON.parse(localStorage.getItem(SUBTITLE_STYLE_KEY)) };
+      } catch {
+        return { ...DEFAULT_SUBTITLE_STYLE };
+      }
+    }
+
+    function applySubtitleStyle() {
+      const { size, color, background } = subtitleStyle;
+      let sheet = document.getElementById('subtitleStyleSheet');
+      if (!sheet) {
+        sheet = document.createElement('style');
+        sheet.id = 'subtitleStyleSheet';
+        document.head.append(sheet);
+      }
+      sheet.textContent = `#videoPlayer::cue {
+        font-size: ${Number(size)}%; color: ${CSS.supports('color', color) ? color : '#ffffff'};
+        background-color: rgba(0, 0, 0, ${Number(background)});
+        text-shadow: 0 0 4px #000, 0 2px 4px #000;
+      }`;
+      document.querySelectorAll('[data-subtitle-style]').forEach(input => { input.value = subtitleStyle[input.dataset.subtitleStyle]; });
+      applyCueLayout();
+    }
+
+    function editSubtitleStyle(input) {
+      subtitleStyle = { ...subtitleStyle, [input.dataset.subtitleStyle]: input.value };
+      localStorage.setItem(SUBTITLE_STYLE_KEY, JSON.stringify(subtitleStyle));
+      applySubtitleStyle();
+    }
+
+    // Posição e sincronia são propriedades de cada fala, não do estilo; por isso só valem após carregar.
+    function applyCueLayout() {
+      const track = document.querySelector(APP_SUBTITLE_SELECTOR)?.track;
+      for (const cue of track?.cues || []) {
+        cue.originalStart ??= cue.startTime;
+        cue.originalEnd ??= cue.endTime;
+        cue.startTime = Math.max(0, cue.originalStart + subtitleOffsetSeconds);
+        cue.endTime = Math.max(0, cue.originalEnd + subtitleOffsetSeconds);
+        cue.line = CUE_LINES[subtitleStyle.position] ?? 'auto';
+      }
+    }
+
+    function setSubtitleOffset(seconds) {
+      subtitleOffsetSeconds = seconds;
+      const sign = seconds > 0 ? '+' : seconds < 0 ? '−' : '';
+      document.getElementById('subtitleOffset').textContent = `${sign}${String(Math.abs(seconds)).replace('.', ',')} s`;
+      applyCueLayout();
+    }
+
+    function shiftSubtitles(delta) {
+      setSubtitleOffset(subtitleOffsetSeconds + delta);
+    }
+
+    function setPlaybackRate(rate) {
+      document.getElementById('videoPlayer').playbackRate = Number(rate);
+    }
+
+    function isPlayerOpen() {
+      return document.getElementById('playerStage').classList.contains('playing');
+    }
+
+    function togglePlayerSettings(open = document.getElementById('playerSettings').hidden) {
+      document.getElementById('playerSettings').hidden = !open;
+      document.getElementById('playerSettingsBtn').setAttribute('aria-expanded', open);
+      keepControlsVisible();
+    }
+
+    const CONTROLS_IDLE_MS = 2500;
+    let idleTimer = null;
+
+    // A barra some durante o vídeo e volta a qualquer movimento; pausado ou com o painel aberto, fica.
+    function keepControlsVisible() {
+      const screen = document.getElementById('playerScreen');
+      screen.classList.remove('idle');
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        const busy = document.getElementById('videoPlayer').paused || !document.getElementById('playerSettings').hidden;
+        if (isPlayerOpen() && !busy) screen.classList.add('idle');
+      }, CONTROLS_IDLE_MS);
+    }
+
+    // Do vídeo volta para a página do título; de lá (ou de um arquivo baixado), para a lista.
+    function goBack() {
+      if (!isPlayerOpen() || !openedTitle) {
+        closePlayer();
+        return;
+      }
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      stopPlayback();
+    }
+
+    function toggleFullscreen() {
+      const screen = document.getElementById('playerScreen');
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (screen.requestFullscreen) {
+        screen.requestFullscreen().catch(() => {});
+      }
+    }
+
+    function closePlayer() {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      stopPlayback();
+      openedTitle = null;
+      if (document.getElementById('tab-recommendations').classList.contains('active')) loadRecommendations();
+      // Invalida buscas pendentes para nada começar a tocar com a tela fechada.
+      cancelStreamsRequest();
+      detailRequestId++;
+      resetEpisodes();
+      document.getElementById('playerScreen').classList.remove('active');
+    }
+
+    async function downloadStream({ mediaId, mediaTitle: title, url }) {
+      await fetch('/api/downloads', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ media_id: mediaId, title, source: { kind: 'http', url }, process_now: true })
+      });
+      refreshLists();
+      alert('Download concluído / enviado para a fila!');
+    }
+
+    async function castStream({ url: mediaUrl, mediaTitle: title }) {
+      const controlUrl = document.getElementById('dlnaControlUrl').value.trim();
+      if (!controlUrl) return alert('Informe a URL de controle DLNA da TV.');
+      await fetch('/api/cast/play', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ protocol: 'dlna', control_url: controlUrl, media_url: mediaUrl, title })
+      });
+      alert('Comando enviado para a TV!');
+    }
+
+    // Downloads não guardam o tipo, mas ids de episódio terminam em ":temporada:episódio".
+    const mediaTypeOf = mediaId => (/:\d+(:\d+)?$/.test(mediaId.replace(/^kitsu:\d+/, 'kitsu')) ? 'series' : 'movie');
+
+    async function refreshLists() {
+      const [watch, dls] = await Promise.all([
+        fetch('/api/watchlist').then(r => r.json()),
+        fetch('/api/downloads').then(r => r.json()),
+      ]);
+      document.getElementById('watchList').innerHTML = watch.length
+        ? watch.map(w => `<li><span>${w.title} <small>${w.media_type} • ${w.preferred_quality || 'qualquer'}</small></span></li>`).join('')
+        : '<li><small>Nenhum título monitorado.</small></li>';
+      document.getElementById('downloadsList').innerHTML = dls.length
+        ? dls.map(d => `<li><span>${escapeHtml(d.title)} <small>${d.status} (${d.progress_bytes} bytes)</small></span>${d.status === 'completed' ? `<button class="primary" data-title="${escapeHtml(d.title)}" data-media-id="${escapeHtml(d.media_id)}" onclick="playMedia('/media/${d.id}', this.dataset.title, mediaTypeOf(this.dataset.mediaId), this.dataset.mediaId)">Assistir</button>` : ''}</li>`).join('')
+        : '<li><small>Nenhum download na fila.</small></li>';
+    }
+
+    const ADDON_RESOURCES = { stream: 'Streams', catalog: 'Catálogos', subtitles: 'Legendas', meta: 'Detalhes' };
+    const ADDON_STATUS = {
+      online: 'Funcionando',
+      setup: 'Falta configurar',
+      unavailable: 'Respondeu com erro',
+      offline: 'Fora do ar',
+    };
+    const ADDON_FILTERS = {
+      all: { label: 'Todos', matches: () => true },
+      stream: { label: 'Streams', matches: a => a.resources.includes('stream') },
+      catalog: { label: 'Catálogos', matches: a => a.resources.includes('catalog') },
+      subtitles: { label: 'Legendas', matches: a => a.resources.includes('subtitles') },
+      problem: { label: 'Com problema', matches: a => a.enabled && a.status !== 'online' },
+      disabled: { label: 'Desativados', matches: a => !a.enabled },
+    };
+    const ADDON_TOPICS = {
+      movie: 'Filmes', series: 'Séries', anime: 'Animes', cartoon: 'Desenhos e Pixar', horror: 'Terror',
+      superhero: 'Super-heróis', sports: 'Esportes', music: 'Música e rádio', channel: 'Canais',
+    };
+    const MULTIPLE_LANGUAGES = 'mul';
+    const UNKNOWN_LANGUAGE = 'und';
+    let installedAddons = [];
+    let discoveredAddons = [];
+    let addonView = 'installed';
+    let addonFilter = 'all';
+
+    async function fetchAddonList(path) {
+      return fetch(path).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    }
+
+    async function setAddonView(view) {
+      addonView = view;
+      addonFilter = 'all';
+      ['addonSearch', 'addonTopic', 'addonLanguage'].forEach(id => { document.getElementById(id).value = ''; });
+      document.getElementById('discoverTools').hidden = view !== 'discover';
+      document.getElementById('installedViewBtn').setAttribute('aria-pressed', view === 'installed');
+      document.getElementById('discoverViewBtn').setAttribute('aria-pressed', view === 'discover');
+      renderAddons();
+      if (view === 'discover') await refreshDiscovered();
+    }
+
+    async function refreshDiscovered() {
+      if (!discoveredAddons.length) document.getElementById('addonsList').innerHTML = '<small>Buscando addons...</small>';
+      const found = await fetchAddonList('/api/addons/discover');
+      discoveredAddons = found || discoveredAddons;
+      if (addonView === 'discover') renderAddons();
+    }
+
+    async function refreshAddons() {
+      const list = document.getElementById('addonsList');
+      if (!installedAddons.length && addonView === 'installed') list.innerHTML = '<small>Verificando addons...</small>';
+      const addons = await fetchAddonList('/api/addons/details');
+      if (!addons) {
+        list.innerHTML = '<small>Não foi possível carregar os addons.</small>';
+        return;
+      }
+      // Redesenhar sem mudança apagaria o que o usuário está digitando num card.
+      const unchanged = JSON.stringify(addons) === JSON.stringify(installedAddons);
+      installedAddons = addons;
+      if (!unchanged || !list.querySelector('.addon-card')) renderAddons();
+      if (!unchanged && catalogsCache.length) renderCatalogSelect();
+    }
+
+    function setAddonFilter(name) {
+      addonFilter = name;
+      renderAddons();
+    }
+
+    const addonLanguages = addon => (addon.languages.length ? addon.languages : [UNKNOWN_LANGUAGE]);
+
+    function addonLanguageLabel(language) {
+      if (language === MULTIPLE_LANGUAGES) return 'Vários idiomas';
+      if (language === UNKNOWN_LANGUAGE) return 'Não informado';
+      return languageLabel(language);
+    }
+
+    // Mantém a escolha atual ao redesenhar; se ela não existir mais na lista, volta para "todos".
+    function fillFacetSelect(id, allLabel, values, labelOf, order) {
+      const select = document.getElementById(id);
+      const selected = select.value;
+      const counts = new Map();
+      values.forEach(v => counts.set(v, (counts.get(v) || 0) + 1));
+      select.innerHTML = `<option value="">${allLabel}</option>` + [...counts.keys()].sort(order)
+        .map(v => `<option value="${escapeHtml(v)}">${escapeHtml(labelOf(v))} (${counts.get(v)})</option>`).join('');
+      select.value = counts.has(selected) ? selected : '';
+      return select.value;
+    }
+
+    function languageOrder(a, b) {
+      const last = [MULTIPLE_LANGUAGES, UNKNOWN_LANGUAGE];
+      const rank = l => (l === PORTUGUESE ? -1 : last.indexOf(l) + 1);
+      return rank(a) - rank(b) || addonLanguageLabel(a).localeCompare(addonLanguageLabel(b), 'pt-BR');
+    }
+
+    function addonSectionsHtml(addons, language, cardHtml) {
+      const cards = list => list.map(cardHtml).join('');
+      if (!language || [MULTIPLE_LANGUAGES, UNKNOWN_LANGUAGE].includes(language)) return cards(addons);
+      const exact = addons.filter(a => a.languages.includes(language));
+      const multiple = addons.filter(a => !a.languages.includes(language));
+      const name = escapeHtml(addonLanguageLabel(language));
+      return (exact.length ? `<h3>${name} (${exact.length})</h3>${cards(exact)}` : '')
+        + (multiple.length ? `<h3>Vários idiomas, podem incluir ${name.toLowerCase()} (${multiple.length})</h3>${cards(multiple)}` : '');
+    }
+
+    function renderAddons() {
+      const discovering = addonView === 'discover';
+      const source = discovering ? discoveredAddons : installedAddons;
+      const topicNames = Object.keys(ADDON_TOPICS);
+      const topic = fillFacetSelect('addonTopic', 'Todo conteúdo', source.flatMap(a => a.topics),
+        t => ADDON_TOPICS[t] || t, (a, b) => topicNames.indexOf(a) - topicNames.indexOf(b));
+      const language = fillFacetSelect('addonLanguage', 'Todos os idiomas', source.flatMap(addonLanguages),
+        addonLanguageLabel, languageOrder);
+
+      const query = document.getElementById('addonSearch').value.trim().toLowerCase();
+      const accepted = language === UNKNOWN_LANGUAGE ? [language] : [language, MULTIPLE_LANGUAGES];
+      const addons = source.filter(a =>
+        `${a.name} ${a.description || ''}`.toLowerCase().includes(query)
+        && (!topic || a.topics.includes(topic))
+        && (!language || addonLanguages(a).some(l => accepted.includes(l))));
+
+      // Estado e liga/desliga só existem para os instalados.
+      const filters = Object.entries(ADDON_FILTERS)
+        .filter(([name]) => !discovering || !['problem', 'disabled'].includes(name));
+      const count = name => addons.filter(ADDON_FILTERS[name].matches).length;
+      if (!count(addonFilter)) addonFilter = 'all';
+
+      document.getElementById('installedViewBtn').textContent = `Meus addons (${installedAddons.length})`;
+      document.getElementById('addonFilters').innerHTML = filters
+        .filter(([name]) => name === 'all' || count(name))
+        .map(([name, { label }]) => `<button aria-pressed="${name === addonFilter}" onclick="setAddonFilter('${name}')">${label} (${count(name)})</button>`)
+        .join('');
+
+      const visible = addons.filter(ADDON_FILTERS[addonFilter].matches);
+      document.getElementById('addonsList').innerHTML =
+        addonSectionsHtml(visible, language, discovering ? discoveredCardHtml : installedCardHtml)
+        || `<small>${emptyAddonsMessage(source, discovering)}</small>`;
+    }
+
+    function emptyAddonsMessage(source, discovering) {
+      if (source.length) return 'Nenhum addon encontrado com esses filtros.';
+      return discovering
+        ? 'Nenhum addon encontrado. A lista vem do Cinemeta; confira se ele está instalado e ativado.'
+        : 'Nenhum addon instalado. Cole um endereço acima ou veja os disponíveis em Descobrir.';
+    }
+
+    function addonLogoHtml(addon) {
+      const initial = escapeHtml([...addon.name][0] || '?');
+      return addon.logo
+        ? `<img src="${escapeHtml(addon.logo)}" alt="" loading="lazy" data-fallback="${initial}" onerror="this.replaceWith(this.dataset.fallback)" />`
+        : initial;
+    }
+
+    function addonCardHtml(addon, { control = '', notice = '', footer, disabled = false }) {
+      // O endereço completo pode conter chaves da configuração do usuário; mostrar só o site.
+      const host = new URL(addon.manifest_url).host;
+      const tags = [...new Set(addon.resources)].filter(r => ADDON_RESOURCES[r])
+        .map(r => `<span class="addon-tag">${ADDON_RESOURCES[r]}</span>`)
+        .concat(addon.languages.map(l => `<span class="addon-tag language">${escapeHtml(addonLanguageLabel(l))}</span>`))
+        .join('');
+      const configure = addon.configure_url
+        ? `<a href="${escapeHtml(addon.configure_url)}" target="_blank" rel="noopener noreferrer">Configurar</a>` : '';
+      return `<article class="addon-card ${disabled ? 'disabled' : ''}">
+        <div class="addon-top">
+          <div class="addon-main">
+            <div class="addon-logo">${addonLogoHtml(addon)}</div>
+            <div style="min-width:0;">
+              <div class="addon-name">${escapeHtml(addon.name)}</div>
+              <div class="addon-host">v${escapeHtml(addon.version)} • ${escapeHtml(host)}</div>
+            </div>
+          </div>
+          ${control}
+        </div>
+        ${addon.description ? `<div class="addon-desc" title="${escapeHtml(addon.description)}">${escapeHtml(addon.description)}</div>` : ''}
+        ${tags ? `<div class="addon-tags">${tags}</div>` : ''}
+        ${notice ? `<div class="addon-setup">${notice}</div>` : ''}
+        <div class="addon-foot">${footer(configure)}</div>
+      </article>`;
+    }
+
+    const ADDON_SETUP_HTML = `
+      <strong>Falta um passo para funcionar:</strong>
+      <ol>
+        <li>Clique em <strong>Configurar</strong>. O site do addon abre e mostra um link pronto.</li>
+        <li>Lá, clique em <strong>Copiar</strong> (não precisa digitar nada no campo do site).</li>
+        <li>Volte e cole o link aqui:</li>
+      </ol>
+      <form onsubmit="event.preventDefault(); installConfigured(this)">
+        <input name="url" aria-label="Link copiado do site do addon" placeholder="Cole o link copiado" autocomplete="off" />
+        <button class="primary">Concluir</button>
+      </form>
+      <div class="status-line error" role="alert"></div>`;
+
+    async function installConfigured(form) {
+      const url = form.elements.url.value.trim();
+      if (!url) return;
+      const button = form.querySelector('button');
+      const message = form.nextElementSibling;
+      message.textContent = '';
+      button.disabled = true;
+      button.textContent = 'Instalando...';
+      const installed = await installFromUrl(url);
+      button.disabled = false;
+      button.textContent = 'Concluir';
+      if (!installed) message.textContent = document.getElementById('installStatus').textContent;
+    }
+
+    function installedCardHtml(addon) {
+      const id = escapeHtml(addon.id);
+      const name = escapeHtml(addon.name);
+      return addonCardHtml(addon, {
+        disabled: !addon.enabled,
+        notice: addon.enabled && addon.status === 'setup'
+          ? ADDON_SETUP_HTML
+          : '',
+        control: `<input type="checkbox" role="switch" class="switch" aria-label="Ativar ${name}" data-id="${id}" ${addon.enabled ? 'checked' : ''} onchange="toggleAddon(this.dataset.id, this.checked)" />`,
+        footer: configure => `
+          <span class="addon-status ${addon.enabled ? addon.status : ''}">${addon.enabled ? ADDON_STATUS[addon.status] : 'Desativado'}</span>
+          ${configure}
+          <button data-id="${id}" data-name="${name}" onclick="delAddon(this.dataset.id, this.dataset.name)">Remover</button>`,
+      });
+    }
+
+    function discoveredCardHtml(addon) {
+      const status = addon.installed ? 'Instalado' : addon.configuration_required ? 'Precisa configurar' : '';
+      const canInstall = !addon.installed && !addon.configuration_required;
+      return addonCardHtml(addon, {
+        footer: configure => `
+          <span class="${status ? 'addon-status' : ''} ${addon.installed ? 'online' : ''}" style="flex:1;">${status}</span>
+          ${configure}
+          ${canInstall ? `<button class="primary" data-url="${escapeHtml(addon.manifest_url)}" onclick="installDiscovered(this)">Instalar</button>` : ''}`,
+      });
+    }
+
+    async function installDiscovered(button) {
+      button.disabled = true;
+      button.textContent = 'Instalando...';
+      if (await installFromUrl(button.dataset.url)) return;
+      button.disabled = false;
+      button.textContent = 'Tentar de novo';
+    }
+
+    function showStatus(elementId, message, isError = false) {
+      const el = document.getElementById(elementId);
+      el.textContent = message;
+      el.classList.toggle('error', isError);
+    }
+
+    async function afterAddonsChanged() {
+      await Promise.all([
+        refreshAddons(),
+        loadCatalogs(),
+        addonView === 'discover' ? refreshDiscovered() : null,
+      ]);
+    }
+
+    async function toggleAddon(id, enabled) {
+      const res = await fetch('/api/addons/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ enabled })
+      }).catch(() => null);
+      if (!res?.ok) showStatus('installStatus', 'Não foi possível alterar o addon.', true);
+      await afterAddonsChanged();
+    }
+
+    async function installAddon() {
+      const input = document.getElementById('addonUrl');
+      const button = document.getElementById('installBtn');
+      const url = input.value.trim();
+      if (!url) return;
+      button.disabled = true;
+      if (await installFromUrl(url)) input.value = '';
+      button.disabled = false;
+    }
+
+    async function installFromUrl(url) {
+      showStatus('installStatus', 'Instalando...');
+      const slowNotice = setTimeout(
+        () => showStatus('installStatus', 'O addon está demorando. Alguns ficam em servidores que dormem e levam até um minuto para acordar; aguarde...'), 5000);
+      const res = await fetch('/api/addons', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        // Páginas de configuração entregam links stremio://, que são o mesmo endereço em https.
+        body: JSON.stringify({ url: url.replace(/^stremio:\/\//, 'https://') })
+      }).catch(() => null);
+      clearTimeout(slowNotice);
+      if (!res?.ok) {
+        showStatus('installStatus', res?.status === 504
+          ? 'O addon demorou demais para responder. Espere um minuto e tente de novo com o mesmo link.'
+          : 'Não foi possível instalar. Confira se o endereço está certo e se o addon está no ar.', true);
+        return false;
+      }
+      const { id, name } = await res.json();
+      await afterAddonsChanged();
+      const installed = installedAddons.find(a => a.id === id);
+      const needsSetup = installed?.status === 'setup';
+      showStatus('installStatus', needsSetup
+        ? `${name} instalado, mas falta configurar para ele funcionar. Veja as instruções no card dele.`
+        : `${name} instalado.`, needsSetup);
+      // Um filtro ativo poderia esconder justamente o addon recém-instalado.
+      if (addonView === 'installed') await setAddonView('installed');
+      return true;
+    }
+
+    async function showImportResult(res) {
+      const data = await res.json();
+      if (!res.ok) {
+        showStatus('importStatus', `Erro: ${data.error || 'falha na importação'}`, true);
+        return;
+      }
+      const failed = (data.failed || []).length;
+      showStatus('importStatus', `${(data.installed || []).length} addon(s) importado(s)${failed ? `, ${failed} com falha` : ''}.`);
+      await afterAddonsChanged();
+    }
+
+    async function importFromStremio() {
+      const email = document.getElementById('stremioEmail').value.trim();
+      const password = document.getElementById('stremioPass').value;
+      const auth_key = document.getElementById('stremioAuthKey').value.trim();
+      showStatus('importStatus', 'Importando da conta Stremio...');
+      const res = await fetch('/api/addons/import-stremio', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ email: email || null, password: password || null, auth_key: auth_key || null })
+      });
+      document.getElementById('stremioPass').value = '';
+      await showImportResult(res);
+    }
+
+    async function importBatchUrls() {
+      const raw = document.getElementById('batchUrls').value;
+      const urls = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (!urls.length) return;
+      showStatus('importStatus', 'Importando lista...');
+      const res = await fetch('/api/addons/import-urls', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ urls })
+      });
+      document.getElementById('batchUrls').value = '';
+      await showImportResult(res);
+    }
+
+    async function delAddon(id, name) {
+      if (!confirm(`Remover o addon "${name}"?`)) return;
+      await fetch('/api/addons/' + encodeURIComponent(id), { method: 'DELETE' });
+      showStatus('installStatus', `${name} removido.`);
+      await afterAddonsChanged();
+    }
+
+    async function addWatch() {
+      await fetch('/api/watchlist', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ media_id: watchId.value, media_type: watchType.value, title: watchTitle.value, preferred_quality: watchQuality.value || null })
+      });
+      watchId.value = ''; watchTitle.value = '';
+      refreshLists();
+    }
+
+    async function runMonitor() {
+      await fetch('/api/monitor/run', { method: 'POST' });
+      refreshLists();
+    }
+
+    // A lista pode ter mudado em outra aba ou janela.
+    window.addEventListener('focus', () => {
+      if (document.getElementById('tab-addons').classList.contains('active')) refreshAddons();
+    });
+
+    document.getElementById('videoPlayer').textTracks.addEventListener('change', hideEmbeddedSubtitles);
+
+    document.addEventListener('pointerdown', event => {
+      if (!event.target.closest('.theme-menu')) toggleThemePanel(false);
+    });
+
+    const playerScreenEl = document.getElementById('playerScreen');
+    ['pointermove', 'pointerdown', 'keydown'].forEach(type => playerScreenEl.addEventListener(type, keepControlsVisible));
+    ['play', 'pause'].forEach(type => document.getElementById('videoPlayer').addEventListener(type, keepControlsVisible));
+    document.getElementById('videoPlayer').addEventListener('dblclick', toggleFullscreen);
+    playerScreenEl.addEventListener('pointerdown', event => {
+      if (!event.target.closest('#playerSettings, #playerSettingsBtn')) togglePlayerSettings(false);
+    });
+    applySubtitleStyle();
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      toggleThemePanel(false);
+      if (!document.getElementById('playerSettings').hidden) togglePlayerSettings(false);
+      else if (isPlayerOpen()) goBack();
+      else if (episodeState.selectedId) closeEpisode();
+    });
+
+    refreshLists();
+    refreshAddons();
+    loadCatalogs();
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "stream4fun", "runtimeExecutable": "target/debug/stream4fun-server.exe", "runtimeArgs": [], "port": 8765 }
+  ]
+}

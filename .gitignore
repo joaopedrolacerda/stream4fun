@@ -1,0 +1,8 @@
+# Compilação
+/target/
+
+# Dados locais: banco (addons, histórico, conta) e downloads
+/data/
+
+# Configuração pessoal de ferramentas
+.claude/settings.local.json
