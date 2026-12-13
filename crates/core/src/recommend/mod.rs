@@ -35,6 +35,39 @@ pub struct HistoryEntry {
     pub genres: Vec<String>,
     #[serde(default)]
     pub is_anime: bool,
+    /// Label of the last episode played, e.g. "T2:E10".
+    #[serde(default)]
+    pub last_episode: Option<String>,
+}
+
+/// Credits usually start here: from this point on the video counts as watched.
+const WATCHED_FRACTION: f64 = 0.93;
+
+/// Where the user stopped in a movie or episode.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WatchProgress {
+    pub media_id: String,
+    /// In seconds, like `duration`.
+    pub position: f64,
+    pub duration: f64,
+    pub finished: bool,
+}
+
+impl WatchProgress {
+    /// `None` when the numbers make no sense, as with live streams.
+    pub fn new(media_id: &str, position: f64, duration: f64) -> Option<Self> {
+        let valid = !media_id.trim().is_empty()
+            && position.is_finite()
+            && duration.is_finite()
+            && position >= 0.0
+            && duration > 0.0;
+        valid.then(|| Self {
+            media_id: media_id.to_string(),
+            position: position.min(duration),
+            duration,
+            finished: position / duration >= WATCHED_FRACTION,
+        })
+    }
 }
 
 /// What recommendations are based on.
@@ -169,6 +202,16 @@ mod tests {
         async fn popular(&self) -> CoreResult<Vec<(String, Vec<CatalogItem>)>> {
             Ok(vec![("Popular".into(), vec![item("Hit")])])
         }
+    }
+
+    #[test]
+    fn progress_counts_credits_as_watched_and_rejects_nonsense() {
+        assert!(!WatchProgress::new("a", 600.0, 1400.0).unwrap().finished);
+        assert!(WatchProgress::new("a", 1330.0, 1400.0).unwrap().finished);
+        assert_eq!(WatchProgress::new("a", 1500.0, 1400.0).unwrap().position, 1400.0);
+        assert!(WatchProgress::new("a", 1.0, f64::INFINITY).is_none());
+        assert!(WatchProgress::new("a", f64::NAN, 10.0).is_none());
+        assert!(WatchProgress::new(" ", 1.0, 10.0).is_none());
     }
 
     #[tokio::test]

@@ -851,7 +851,7 @@ async fn e2e_recommends_from_watch_history() {
         .post(format!("{api_url}/api/history"))
         .json(&serde_json::json!({
             "media_id": "tt777", "media_type": "series", "name": "Mock Series",
-            "addon_id": "org.mock.addon", "genres": ["Drama"]
+            "addon_id": "org.mock.addon", "genres": ["Drama"], "last_episode": "T1:E1"
         }))
         .send()
         .await
@@ -862,6 +862,20 @@ async fn e2e_recommends_from_watch_history() {
     let after = recommendations().await;
     assert_eq!(after["has_history"], true);
     assert_eq!(after["shelves"][0]["items"][0]["id"], "tt777");
+    assert_eq!(after["shelves"][0]["items"][0]["last_episode"], "T1:E1");
+
+    let progress_url = format!("{api_url}/api/progress");
+    let save = |body: serde_json::Value| client.post(&progress_url).json(&body).send();
+    let saved = save(serde_json::json!({
+        "media_id": "tt777:1:1", "position": 300.5, "duration": 1200
+    }));
+    assert!(saved.await.unwrap().status().is_success());
+    let invalid = save(serde_json::json!({ "media_id": "x", "position": 1, "duration": 0 }));
+    assert_eq!(invalid.await.unwrap().status(), 400);
+    let progress: serde_json::Value =
+        client.get(&progress_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(progress[0]["position"], 300.5);
+    assert_eq!(progress[0]["finished"], false);
     assert_eq!(after["shelves"][1]["title"], "Porque você assistiu Mock Series");
     assert_eq!(after["shelves"][1]["items"].as_array().unwrap().len(), 1);
     assert_eq!(after["shelves"][1]["items"][0]["id"], "tt778");

@@ -239,6 +239,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/history",
             post(recommendations::record_history).delete(recommendations::clear_history),
         )
+        .route(
+            "/api/progress",
+            get(recommendations::list_progress).post(recommendations::save_progress),
+        )
         .route("/api/watchlist", get(list_watchlist).post(add_watchlist))
         .route("/api/watchlist/:id", delete(delete_watchlist).patch(update_watchlist))
         .route("/api/monitor/run", post(run_monitor))

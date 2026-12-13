@@ -177,18 +177,17 @@ mod tests {
 
     #[tokio::test]
     async fn unreachable_addon_is_offline_until_a_manifest_is_stored() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/manifest.json", listener.local_addr().unwrap());
-        drop(listener);
+        // A reserved port: one picked at random could be taken by a test running in parallel.
+        let url = "http://127.0.0.1:1/manifest.json";
 
         let cache = ManifestCache::new(AddonClient::new(5).unwrap());
-        assert!(matches!(cache.status(&url).await, ManifestStatus::Offline));
+        assert!(matches!(cache.status(url).await, ManifestStatus::Offline));
 
         let manifest = serde_json::from_value(serde_json::json!({
             "id": "a", "name": "A", "version": "1"
         }))
         .unwrap();
-        cache.put(&url, manifest).await;
-        assert_eq!(cache.get(&url).await.unwrap().id, "a");
+        cache.put(url, manifest).await;
+        assert_eq!(cache.get(url).await.unwrap().id, "a");
     }
 }

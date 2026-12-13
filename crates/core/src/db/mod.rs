@@ -2,7 +2,7 @@ use crate::addon::InstalledAddon;
 use crate::download::{DownloadStatus, DownloadTask};
 use crate::error::CoreResult;
 use crate::monitor::WatchlistEntry;
-use crate::recommend::HistoryEntry;
+use crate::recommend::{HistoryEntry, WatchProgress};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -92,6 +92,14 @@ impl Database {
                 value TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS progress (
+                media_id TEXT PRIMARY KEY,
+                position REAL NOT NULL,
+                duration REAL NOT NULL,
+                finished INTEGER NOT NULL,
+                play_order INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS history (
                 media_id TEXT PRIMARY KEY,
                 media_type TEXT NOT NULL,
@@ -108,6 +116,7 @@ impl Database {
         for column in ["addon_id", "poster", "background"] {
             add_column_if_missing(&conn, "watchlist", column)?;
         }
+        add_column_if_missing(&conn, "history", "last_episode")?;
         Ok(())
     }
 
@@ -198,8 +207,8 @@ impl Database {
         let conn = self.lock();
         conn.execute(
             "INSERT OR REPLACE INTO history
-               (media_id, media_type, name, addon_id, poster, background, genres, is_anime, play_order)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+               (media_id, media_type, name, addon_id, poster, background, genres, is_anime, last_episode, play_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                (SELECT COALESCE(MAX(play_order), 0) + 1 FROM history))",
             params![
                 entry.media_id,
@@ -209,7 +218,8 @@ impl Database {
                 entry.poster,
                 entry.background,
                 serde_json::to_string(&entry.genres)?,
-                entry.is_anime as i32
+                entry.is_anime as i32,
+                entry.last_episode
             ],
         )?;
         Ok(())
@@ -219,7 +229,7 @@ impl Database {
     pub fn list_history(&self, limit: u32) -> CoreResult<Vec<HistoryEntry>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT media_id, media_type, name, addon_id, poster, background, genres, is_anime
+            "SELECT media_id, media_type, name, addon_id, poster, background, genres, is_anime, last_episode
              FROM history ORDER BY play_order DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit], |row| {
@@ -232,14 +242,47 @@ impl Database {
                 background: row.get(5)?,
                 genres: serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default(),
                 is_anime: row.get::<_, i32>(7)? != 0,
+                last_episode: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Also forgets where each video stopped.
     pub fn clear_history(&self) -> CoreResult<()> {
-        self.lock().execute("DELETE FROM history", [])?;
+        self.lock().execute_batch("DELETE FROM history; DELETE FROM progress;")?;
         Ok(())
+    }
+
+    pub fn save_progress(&self, progress: &WatchProgress) -> CoreResult<()> {
+        self.lock().execute(
+            "INSERT OR REPLACE INTO progress (media_id, position, duration, finished, play_order)
+             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(play_order), 0) + 1 FROM progress))",
+            params![
+                progress.media_id,
+                progress.position,
+                progress.duration,
+                progress.finished as i32
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Most recently played first.
+    pub fn list_progress(&self) -> CoreResult<Vec<WatchProgress>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT media_id, position, duration, finished FROM progress ORDER BY play_order DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(WatchProgress {
+                media_id: row.get(0)?,
+                position: row.get(1)?,
+                duration: row.get(2)?,
+                finished: row.get::<_, i32>(3)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn insert_watchlist(&self, entry: &WatchlistEntry) -> CoreResult<()> {
@@ -490,6 +533,7 @@ mod tests {
                 background: None,
                 genres: vec!["Drama".into()],
                 is_anime: false,
+                last_episode: Some("T1:E2".into()),
             })
             .unwrap();
         }
@@ -497,9 +541,18 @@ mod tests {
         let ids: Vec<_> = history.iter().map(|h| h.media_id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(history[0].genres, ["Drama"]);
+        assert_eq!(history[0].last_episode.as_deref(), Some("T1:E2"));
+
+        for (id, position) in [("e1", 50.0), ("e2", 10.0), ("e1", 60.0)] {
+            db.save_progress(&WatchProgress::new(id, position, 100.0).unwrap()).unwrap();
+        }
+        let progress = db.list_progress().unwrap();
+        assert_eq!(progress.len(), 2);
+        assert_eq!((progress[0].media_id.as_str(), progress[0].position), ("e1", 60.0));
 
         db.clear_history().unwrap();
         assert!(db.list_history(10).unwrap().is_empty());
+        assert!(db.list_progress().unwrap().is_empty());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use stream4fun_core::{
     addon::{CatalogItem, InstalledAddon},
     error::CoreError,
     monitor::WatchlistEntry,
-    recommend::{AnimeList, FavoriteAnime, HistoryEntry, Seed, Shelf},
+    recommend::{AnimeList, FavoriteAnime, HistoryEntry, Seed, Shelf, WatchProgress},
 };
 
 const HISTORY_SHELF_SIZE: u32 = 20;
@@ -23,6 +23,8 @@ struct OpenableItem {
     #[serde(flatten)]
     item: CatalogItem,
     addon_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_episode: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +139,29 @@ pub(crate) async fn record_history(
     Ok(Json(serde_json::json!({ "recorded": true })))
 }
 
+pub(crate) async fn list_progress(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<WatchProgress>>, ApiError> {
+    Ok(Json(state.db.list_progress()?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SaveProgressRequest {
+    media_id: String,
+    position: f64,
+    duration: f64,
+}
+
+pub(crate) async fn save_progress(
+    State(state): State<AppState>,
+    Json(req): Json<SaveProgressRequest>,
+) -> Result<Json<WatchProgress>, ApiError> {
+    let progress = WatchProgress::new(&req.media_id, req.position, req.duration)
+        .ok_or_else(|| ApiError(CoreError::InvalidUrl("invalid progress".into())))?;
+    state.db.save_progress(&progress)?;
+    Ok(Json(progress))
+}
+
 pub(crate) async fn clear_history(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -201,6 +226,7 @@ fn history_shelf(history: Vec<HistoryEntry>, addons: &[InstalledAddon]) -> Opena
             let addon_id = entry.addon_id?;
             addons.iter().any(|a| a.id == addon_id).then_some(OpenableItem {
                 addon_id,
+                last_episode: entry.last_episode,
                 item: CatalogItem {
                     id: entry.media_id,
                     media_type: entry.media_type,
@@ -222,7 +248,11 @@ async fn openable(state: &AppState, addons: &[InstalledAddon], shelf: Shelf) -> 
     for item in shelf.items {
         for addon in addons {
             if state.addon_supports(addon, "meta", &item.media_type, &item.id).await {
-                items.push(OpenableItem { addon_id: addon.id.clone(), item });
+                items.push(OpenableItem {
+                    addon_id: addon.id.clone(),
+                    last_episode: None,
+                    item,
+                });
                 break;
             }
         }
@@ -245,6 +275,7 @@ mod tests {
             background: None,
             genres: vec!["Drama".into()],
             is_anime: false,
+            last_episode: None,
         }];
         let watch = |media_id: &str, title: &str| WatchlistEntry {
             id: title.into(),

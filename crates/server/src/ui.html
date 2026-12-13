@@ -307,6 +307,13 @@
       display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.4rem;
     }
     .episode-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .episode-thumb { position: relative; }
+    .episode-watched {
+      position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700;
+      color: var(--text); background: color-mix(in srgb, var(--accent) 75%, var(--bg));
+    }
+    .watch-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0, 0, 0, 0.55); }
+    .watch-bar i { display: block; height: 100%; background: var(--accent); }
     .episode-text { padding: 10px 12px 12px; }
     .episode-title { font-weight: 600; font-size: 0.92rem; line-height: 1.3; }
     .episode-meta { font-size: 0.76rem; color: var(--muted-strong); margin: 3px 0 5px; }
@@ -634,6 +641,7 @@
           <div id="detailInfo" class="detail-info"></div>
           <p id="modalDesc"></p>
           <div class="toolbar" style="margin-bottom:0;">
+            <button class="primary" id="resumeBtn" onclick="resumeWatching()" hidden></button>
             <button class="primary" id="detailSaveBtn" onclick="toggleSaved(openedTitle)"></button>
             <input id="dlnaControlUrl" placeholder="URL controle DLNA da TV (opcional)" style="flex:1; min-width:200px;" />
           </div>
@@ -656,7 +664,7 @@
           <div id="modalStreams" class="streams-grid"></div>
         </div>
       </div>
-      <video id="videoPlayer" controls controlslist="nofullscreen" autoplay playsinline onended="handleVideoEnded()" ontimeupdate="prepareNextEpisode()" onplay="cancelNextOffer()" onseeking="cancelNextOffer()"></video>
+      <video id="videoPlayer" controls controlslist="nofullscreen" autoplay playsinline onended="handleVideoEnded()" ontimeupdate="prepareNextEpisode(); saveProgressOften()" onpause="saveProgress()" onplay="cancelNextOffer()" onseeking="cancelNextOffer()"></video>
       <div id="nextCard" class="next-card" role="status">
         <small id="nextCountdown"></small>
         <div class="next-progress" aria-hidden="true"><div id="nextProgressBar"></div></div>
@@ -896,7 +904,7 @@
           <div class="poster-box">${poster}</div>
           <div class="movie-info">
             <div class="movie-title">${name}</div>
-            <div class="badge">${escapeHtml(item.type || item.media_type || '')}</div>
+            <div class="badge">${escapeHtml([item.type || item.media_type, item.last_episode].filter(Boolean).join(' • '))}</div>
           </div>
           ${footer}
         </article>`;
@@ -1001,13 +1009,105 @@
     }
 
     async function clearHistory() {
-      if (!confirm('Apagar a lista do que você assistiu? As recomendações pessoais somem junto.')) return;
+      if (!confirm('Apagar o que você assistiu? As recomendações pessoais, os episódios vistos e os pontos onde parou somem junto.')) return;
       await fetch('/api/history', { method: 'DELETE' });
+      watchProgress.clear();
       await loadRecommendations();
+    }
+
+    const SAVE_PROGRESS_EVERY_MS = 10000;
+    const MIN_PROGRESS_SECONDS = 5;
+    // media_id -> { position, duration, finished }, do visto há mais tempo para o mais recente.
+    let watchProgress = new Map();
+    let playingMediaId = null;
+    let progressSavedAt = 0;
+    let lastProgressSave = Promise.resolve();
+
+    async function refreshProgress() {
+      const list = await fetch('/api/progress').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (list) watchProgress = new Map(list.reverse().map(p => [p.media_id, p]));
+    }
+
+    const progressOf = video => watchProgress.get(video.id) || watchProgress.get(video.alternateId);
+
+    // Vídeo curto demais costuma ser aviso de erro da fonte, não o episódio.
+    function readProgress() {
+      const { currentTime: position, duration } = document.getElementById('videoPlayer');
+      const worthSaving = playingMediaId && Number.isFinite(duration) && duration >= MIN_EPISODE_SECONDS && position > MIN_PROGRESS_SECONDS;
+      return worthSaving ? { media_id: playingMediaId, position, duration } : null;
+    }
+
+    function saveProgress() {
+      const progress = readProgress();
+      if (!progress) return;
+      progressSavedAt = Date.now();
+      // Remover antes garante que o mais recente fique por último.
+      watchProgress.delete(progress.media_id);
+      watchProgress.set(progress.media_id, { ...progress, finished: false });
+      lastProgressSave = fetch('/api/progress', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(progress),
+        keepalive: true
+      }).then(r => (r.ok ? r.json() : null)).then(saved => {
+        if (saved && watchProgress.has(saved.media_id)) watchProgress.get(saved.media_id).finished = saved.finished;
+      }).catch(() => {});
+    }
+
+    function saveProgressOften() {
+      if (Date.now() - progressSavedAt >= SAVE_PROGRESS_EVERY_MS) saveProgress();
+    }
+
+    function resumePosition(mediaId, alternateId) {
+      const progress = progressOf({ id: mediaId, alternateId });
+      return progress && !progress.finished ? progress.position : 0;
+    }
+
+    function clockTime(seconds) {
+      const [h, m, s] = [seconds / 3600, (seconds / 60) % 60, seconds % 60].map(Math.floor);
+      const pad = n => String(n).padStart(2, '0');
+      return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    }
+
+    // Último episódio visto; se ele terminou, o seguinte.
+    function episodeToResume() {
+      const order = [...watchProgress.keys()];
+      const recency = video => Math.max(order.indexOf(video.id), order.indexOf(video.alternateId ?? ''));
+      const last = episodeState.videos.filter(progressOf).sort((a, b) => recency(b) - recency(a))[0];
+      if (!last) return null;
+      return progressOf(last).finished ? episodeAfter(last.id) || null : last;
+    }
+
+    function renderResumeButton() {
+      const button = document.getElementById('resumeBtn');
+      const video = episodeState.videos.length ? episodeToResume() : null;
+      const isSeries = Boolean(video);
+      const position = isSeries ? resumePosition(video.id, video.alternateId) : openedTitle ? resumePosition(openedTitle.media_id) : 0;
+      button.hidden = !isSeries && !position;
+      if (button.hidden) return;
+      button.dataset.epId = video?.id || '';
+      const at = position ? ` em ${clockTime(position)}` : '';
+      button.textContent = isSeries ? `▶ ${position ? 'Continuar' : 'Assistir'} ${episodeTag(video)}${at}` : `▶ Continuar${at}`;
+    }
+
+    // Na série, abre as fontes do episódio; no filme, leva até as fontes já listadas.
+    function resumeWatching() {
+      const { epId } = document.getElementById('resumeBtn').dataset;
+      if (epId) selectEpisode(epId);
+      else document.getElementById('streamsBox').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function watchMarksHtml(video) {
+      const progress = progressOf(video);
+      if (!progress) return '';
+      if (progress.finished) return '<span class="episode-watched">✓ Visto</span>';
+      return `<span class="watch-bar"><i style="width:${Math.round(100 * progress.position / progress.duration)}%"></i></span>`;
     }
 
     function recordHistory() {
       if (!openedTitle) return;
+      const episode = episodeState.videos.find(v => v.id === episodeState.selectedId);
+      openedTitle.last_episode = episode ? episodeTag(episode) || null : null;
       fetch('/api/history', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
@@ -1131,7 +1231,8 @@
       const hasImdbId = item.id.startsWith('tt');
       if (mediaType === 'movie' && hasImdbId) loadStreamsFor({ mediaType, id: item.id, title: item.name });
 
-      const meta = await fetchMeta(item, mediaType);
+      renderResumeButton();
+      const [meta] = await Promise.all([fetchMeta(item, mediaType), refreshProgress()]);
       if (requestId !== detailRequestId) return;
 
       const genres = Array.isArray(meta.genres) ? meta.genres : [];
@@ -1143,6 +1244,7 @@
       if (background !== item.background) setBackdrop(background);
       document.getElementById('modalDesc').textContent = meta.description || item.description || 'Sem descrição disponível.';
 
+      renderResumeButton();
       const alternateId = hasImdbId ? null : meta.imdb_id;
       if (mediaType === 'movie') {
         if (!hasImdbId) loadStreamsFor({ mediaType, id: item.id, alternateId, title: item.name });
@@ -1165,6 +1267,8 @@
 
     // "stayInPlayer" mantém a tela do player entre um episódio e outro, em vez de mostrar a página do título.
     function stopPlayback({ stayInPlayer = false } = {}) {
+      saveProgress();
+      playingMediaId = null;
       playbackId++;
       playingStream = null;
       cancelNextOffer();
@@ -1186,9 +1290,11 @@
       document.getElementById('playerError').style.display = 'none';
     }
 
-    function nextEpisode() {
-      const { videos, selectedId } = episodeState;
-      const current = videos.findIndex(v => v.id === selectedId);
+    const nextEpisode = () => episodeAfter(episodeState.selectedId);
+
+    function episodeAfter(id) {
+      const { videos } = episodeState;
+      const current = videos.findIndex(v => v.id === id);
       const next = videos[current + 1];
       if (current < 0 || !next || isUpcoming(next)) return null;
       // Depois do último especial não há continuação natural na primeira temporada.
@@ -1228,6 +1334,7 @@
     const autoNextMode = () => localStorage.getItem(AUTO_NEXT_KEY) || 'direct';
 
     function handleVideoEnded() {
+      saveProgress();
       const mode = autoNextMode();
       const isRealEpisode = document.getElementById('videoPlayer').duration >= MIN_EPISODE_SECONDS;
       if (mode === 'direct' && isRealEpisode) playNextEpisode();
@@ -1344,7 +1451,9 @@
 
       document.getElementById('seasonSelect').innerHTML = seasons
         .map(s => `<option value="${s}">${seasonLabel(s, counts.get(s))}</option>`).join('');
-      if (counts.has(defaultSeason)) document.getElementById('seasonSelect').value = defaultSeason;
+      const resumeSeason = episodeToResume() ? seasonOf(episodeToResume()) : defaultSeason;
+      if (counts.has(resumeSeason)) document.getElementById('seasonSelect').value = resumeSeason;
+      renderResumeButton();
       document.getElementById('episodesHeading').textContent = `Episódios (${sorted.length})`;
       document.getElementById('playerLobby').classList.add('has-episodes');
       renderEpisodes();
@@ -1364,7 +1473,7 @@
       const content = video.thumbnail
         ? `<img src="${escapeHtml(video.thumbnail)}" alt="" loading="lazy" data-fallback="${number}" onerror="this.replaceWith(this.dataset.fallback)" />`
         : number;
-      return `<span class="episode-thumb">${content}</span>`;
+      return `<span class="episode-thumb">${content}${watchMarksHtml(video)}</span>`;
     }
 
     function episodeDetails(video) {
@@ -1654,7 +1763,12 @@
       video.onloadeddata = () => {
         clearTimeout(sourceTimer);
         document.getElementById('playerError').style.display = 'none';
-        if (resumeAt > 5) video.currentTime = resumeAt;
+        playingMediaId = mediaId;
+        const startAt = resumeAt || resumePosition(mediaId, alternateId);
+        if (startAt > MIN_PROGRESS_SECONDS) {
+          video.currentTime = startAt;
+          document.getElementById('playerInfo').textContent = `Continuando de ${clockTime(startAt)}`;
+        }
         setPlaybackRate(document.getElementById('playbackRate').value);
         recordHistory();
       };
@@ -1903,6 +2017,16 @@
       }
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       stopPlayback();
+      refreshWatchMarks();
+      // O servidor é quem decide se o episódio conta como visto.
+      lastProgressSave.then(refreshWatchMarks);
+    }
+
+    function refreshWatchMarks() {
+      renderResumeButton();
+      if (!episodeState.videos.length) return;
+      renderEpisodes();
+      markActiveEpisode();
     }
 
     function toggleFullscreen() {
@@ -2356,6 +2480,9 @@
       const found = report.enqueued_downloads.length;
       showStatus('monitorStatus', found ? `${found} filme(s) baixado(s).` : 'Nada novo para baixar agora.');
     }
+
+    window.addEventListener('pagehide', saveProgress);
+    refreshProgress();
 
     // A lista pode ter mudado em outra aba ou janela.
     window.addEventListener('focus', () => {
