@@ -6,6 +6,8 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
+# As releases deste repositório são consultadas para avisar sobre versões novas.
+repository = "https://github.com/joaopedrolacerda/stream4fun"

@@ -9,7 +9,7 @@ use stream4fun_core::db::Database;
 use stream4fun_core::recommend::{
     AniListSource, AnimeListAccount, ImdbSource, RecommendationService,
 };
-use stream4fun_server::{build_router, AppState};
+use stream4fun_server::{build_router, Access, AppState, UpdateChecker};
 use tokio::net::TcpListener;
 
 #[derive(Clone, Default)]
@@ -109,6 +109,15 @@ async fn spawn_mock_addon() -> String {
                         "name": "Big Buck Bunny",
                         "videos": []
                     }
+                }))
+            }),
+        )
+        .route(
+            "/releases/latest",
+            get(|| async {
+                Json(serde_json::json!({
+                    "tag_name": "v999.0.0",
+                    "html_url": "https://github.com/a/b/releases/tag/v999.0.0"
                 }))
             }),
         )
@@ -365,6 +374,45 @@ async fn e2e_addon_monitor_download_range_and_dlna_cast() {
         .await
         .unwrap();
 
+    // Other websites cannot read the addons
+    let cross_site = client
+        .get(format!("{api_url}/api/addons"))
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), 403);
+    assert!(cross_site.headers().get("access-control-allow-origin").is_none());
+
+    // Export, remove and restore the addon from the backup file
+    let backup_url = format!("{api_url}/api/addons/backup");
+    let mut backup: serde_json::Value =
+        client.get(&backup_url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(backup["addons"][0]["id"], "org.mock.addon");
+    client
+        .delete(format!("{api_url}/api/addons/org.mock.addon"))
+        .send()
+        .await
+        .unwrap();
+    backup["addons"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": "bad", "name": "Bad", "manifest_url": "ftp://x", "base_url": "ftp://x",
+        "version": "1", "enabled": true
+    }));
+    let report: serde_json::Value = client
+        .post(&backup_url)
+        .json(&backup)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(report["installed"][0]["id"], "org.mock.addon");
+    assert_eq!(report["failed"].as_array().unwrap().len(), 1);
+    backup["app"] = "other".into();
+    let rejected = client.post(&backup_url).json(&backup).send().await.unwrap();
+    assert_eq!(rejected.status(), 400);
+
     let discovered: serde_json::Value = client
         .get(format!("{api_url}/api/addons/discover"))
         .send()
@@ -549,6 +597,40 @@ async fn e2e_addon_monitor_download_range_and_dlna_cast() {
     assert!(sub_vtt.starts_with("WEBVTT"));
     assert!(sub_vtt.contains("00:00:01.000 --> 00:00:03.500"));
 
+    // 3e. Save to the list without monitoring, then turn monitoring on and remove it
+    let saved: serde_json::Value = client
+        .post(format!("{api_url}/api/watchlist"))
+        .json(&serde_json::json!({
+            "media_id": "tt555", "media_type": "movie", "title": "Saved", "monitor": false,
+            "poster": "https://example.com/p.jpg"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["enabled"], false);
+    let saved_url = format!("{api_url}/api/watchlist/{}", saved["id"].as_str().unwrap());
+    let monitored = client
+        .patch(&saved_url)
+        .json(&serde_json::json!({ "monitor": true }))
+        .send()
+        .await
+        .unwrap();
+    assert!(monitored.status().is_success());
+    let list: serde_json::Value = client
+        .get(format!("{api_url}/api/watchlist"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list[0]["enabled"], true);
+    assert_eq!(list[0]["poster"], "https://example.com/p.jpg");
+    client.delete(&saved_url).send().await.unwrap();
+
     // 4. Add movie to watchlist with 1080p preference
     let watch: serde_json::Value = client
         .post(format!("{api_url}/api/watchlist"))
@@ -725,6 +807,10 @@ async fn e2e_recommends_from_watch_history() {
     state.recommendations = Arc::new(RecommendationService::new(vec![Arc::new(
         ImdbSource::new(state.addon_client.clone(), &addon_url),
     )]));
+    state.updates = Arc::new(UpdateChecker::with_url(
+        reqwest::Client::new(),
+        Some(format!("{addon_url}/releases/latest")),
+    ));
     state.anime_list = Arc::new(AnimeListAccount::new(AniListSource::with_url(
         reqwest::Client::new(),
         &format!("{addon_url}/anilist"),
@@ -745,6 +831,17 @@ async fn e2e_recommends_from_watch_history() {
             .await
             .unwrap()
     };
+
+    let update: serde_json::Value = client
+        .get(format!("{api_url}/api/update"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(update["latest"], "999.0.0");
+    assert_eq!(update["release_url"], "https://github.com/a/b/releases/tag/v999.0.0");
 
     let before = recommendations().await;
     assert_eq!(before["has_history"], false);
@@ -795,4 +892,49 @@ async fn e2e_recommends_from_watch_history() {
         .await
         .unwrap();
     assert!(recommendations().await["anilist_user"].is_null());
+}
+
+#[tokio::test]
+async fn e2e_password_protects_everything_but_login_and_health() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open(&tmp.path().join("auth.db")).unwrap();
+    let mut state = AppState::new(db, tmp.path().join("downloads")).unwrap();
+    state.access = Arc::new(Access::new(Some("senha-de-teste".into()), vec![]));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let status = |path: &'static str, cookie: String| {
+        let request = client.get(format!("{url}{path}")).header("cookie", cookie);
+        async move { request.send().await.unwrap().status().as_u16() }
+    };
+    let login = |password: &'static str| {
+        client.post(format!("{url}/login")).form(&[("password", password)]).send()
+    };
+
+    assert_eq!(status("/", String::new()).await, 303);
+    assert_eq!(status("/login", String::new()).await, 200);
+    assert_eq!(status("/api/health", String::new()).await, 200);
+    for path in ["/api/addons", "/api/addons/backup", "/api/proxy-stream?url=http://x", "/media/1"] {
+        assert_eq!(status(path, String::new()).await, 401, "{path}");
+        assert_eq!(status(path, "s4f_session=invalida".into()).await, 401, "{path}");
+    }
+
+    let wrong = login("errada").await.unwrap();
+    assert_eq!(wrong.status(), 401);
+    assert!(wrong.headers().get("set-cookie").is_none());
+
+    let signed_in = login("senha-de-teste").await.unwrap();
+    assert_eq!(signed_in.status(), 303);
+    let set_cookie = signed_in.headers()["set-cookie"].to_str().unwrap();
+    assert!(set_cookie.contains("HttpOnly"));
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+    assert_eq!(status("/api/addons", cookie.clone()).await, 200);
+
+    client.post(format!("{url}/logout")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(status("/api/addons", cookie).await, 401);
 }

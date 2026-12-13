@@ -1,0 +1,20 @@
+services:
+  stream4fun:
+    build: .
+    image: stream4fun:latest
+    container_name: stream4fun
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      STREAM4FUN_PASSWORD: ${STREAM4FUN_PASSWORD:?crie o arquivo .env com STREAM4FUN_PASSWORD}
+      STREAM4FUN_ALLOWED_HOSTS: ${STREAM4FUN_ALLOWED_HOSTS:-}
+    volumes:
+      - stream4fun-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  stream4fun-data:

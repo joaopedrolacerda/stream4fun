@@ -82,12 +82,39 @@
       justify-content: center; color: var(--muted); font-size: 0.8rem; text-align: center;
     }
     .toolbar[hidden] { display: none; }
+    .update-notice {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; padding: 14px 16px; border-radius: 12px;
+      background: var(--accent-soft); border: 1px solid var(--accent-line);
+    }
+    .update-notice[hidden] { display: none; }
+    .update-notice > div { flex: 1 1 280px; }
+    .update-notice small { display: block; margin-top: 3px; color: var(--muted-strong); }
+    a.button { display: inline-block; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 0.92rem; font-weight: 600; text-decoration: none; }
+    a.button.primary { background: var(--accent-soft-hover); border-color: var(--accent-line); }
+    a.button:hover { border-color: var(--accent); }
+    a.version { text-decoration: none; color: var(--accent-hover); }
     .shelf { margin-bottom: 28px; }
     .shelf-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
     .shelf-head h2 { margin: 0; font-size: 1.1rem; }
     .shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 195px; gap: 16px; overflow-x: auto; padding: 4px 2px 10px; scroll-snap-type: x proximity; }
     .shelf-row .movie-card { scroll-snap-align: start; }
     @media (max-width: 520px) { .shelf-row { grid-auto-columns: 150px; } }
+    .movie-card { position: relative; }
+    .save-btn {
+      position: absolute; top: 8px; right: 8px; z-index: 1; width: 38px; height: 38px; padding: 0; border-radius: 50%; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; border-color: color-mix(in srgb, var(--text) 30%, transparent);
+      background: color-mix(in srgb, var(--bg) 62%, transparent); backdrop-filter: blur(6px); transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .save-btn:hover { transform: scale(1.1); border-color: var(--accent); }
+    .save-btn:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+    .save-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 80%, var(--bg)); border-color: var(--accent); }
+    .save-btn .saved, .save-btn[aria-pressed="true"] .unsaved { display: none; }
+    .save-btn[aria-pressed="true"] .saved { display: block; }
+    .list-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 10px; border-top: 1px solid var(--border); font-size: 0.86rem; cursor: pointer; }
+    .list-foot .switch { margin: 0; }
+    .list-episodes { padding: 0 10px 10px; font-size: 0.78rem; line-height: 1.45; color: var(--muted-strong); }
+    .list-episodes .new { color: var(--accent-hover); font-weight: 700; }
+    .list-episodes:empty { display: none; }
     .skeleton { pointer-events: none; }
     .skeleton .poster-box, .skeleton .line { animation: pulse 1.2s ease-in-out infinite alternate; }
     .skeleton .line { height: 12px; border-radius: 6px; background: var(--thumb); }
@@ -362,6 +389,14 @@
     .theme-field input[type="range"] { flex: 1; max-width: 150px; padding: 0; border: 0; background: none; accent-color: var(--accent); cursor: pointer; }
   </style>
   <script>
+    // Sessão expirada: recarregar leva à tela de login.
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (response.status === 401) location.reload();
+      return response;
+    };
+
     // Roda antes de desenhar a página para ela não piscar com as cores padrão.
     const THEMES = {
       stream4fun: { label: 'Stream4Fun', bg: '#0d1017', surface: '#1b2130', accent: '#7c6cf2', text: '#f1f3f5', glow: '#3b82f6' },
@@ -414,8 +449,9 @@
       <button class="active" data-tab="movies" onclick="switchTab('movies')">Filmes &amp; Busca</button>
       <button data-tab="recommendations" onclick="switchTab('recommendations')">Para você</button>
       <button data-tab="addons" onclick="switchTab('addons')">Addons</button>
-      <button data-tab="downloads" onclick="switchTab('downloads')">Watchlist &amp; Downloads</button>
+      <button data-tab="downloads" onclick="switchTab('downloads')">Minha lista</button>
     </nav>
+    {{logout}}
     <div class="theme-menu">
       <button id="themeBtn" aria-expanded="false" aria-controls="themePanel" onclick="toggleThemePanel()"><span class="theme-dot"></span>Cores</button>
       <div id="themePanel" class="theme-panel" hidden>
@@ -432,6 +468,7 @@
   </header>
 
   <main>
+    <div id="updateNotice" class="update-notice" role="status" hidden></div>
     <!-- ABA 1: FILMES E BUSCA -->
     <section id="tab-movies" class="tab-panel active">
       <div class="toolbar">
@@ -481,6 +518,12 @@
           <button id="installBtn" class="primary">Instalar</button>
         </form>
         <div id="installStatus" class="status-line" role="status"></div>
+        <div class="toolbar" style="margin:14px 0 0;">
+          <button class="ghost" onclick="exportAddons()">Exportar addons</button>
+          <button class="ghost" onclick="document.getElementById('backupFile').click()">Importar arquivo</button>
+          <input id="backupFile" type="file" accept=".json,application/json" hidden onchange="importAddonsFile(this)" />
+          <small style="flex:1 1 240px;">Salva seus addons em um arquivo para usar em outro computador. Ele pode conter códigos pessoais: não compartilhe.</small>
+        </div>
         <details>
           <summary>Importar vários de uma vez (conta Stremio ou lista de endereços)</summary>
           <p style="margin-top:0;"><small>O login do Stremio é pontual e a senha não é salva.</small></p>
@@ -516,22 +559,20 @@
       <div id="addonsList" class="addons-grid"></div>
     </section>
 
-    <!-- ABA 3: WATCHLIST & DOWNLOADS -->
+    <!-- ABA 3: MINHA LISTA E DOWNLOADS -->
     <section id="tab-downloads" class="tab-panel">
-      <div class="card">
-        <h2>Watchlist (Monitoramento)</h2>
-        <div class="toolbar">
-          <input id="watchId" placeholder="ID (ex: tt123456)" />
-          <select id="watchType"><option value="movie">Filme</option><option value="series">Série</option><option value="anime">Anime</option></select>
-          <input id="watchTitle" placeholder="Título" />
-          <input id="watchQuality" placeholder="1080p" style="width:85px" />
-          <button class="primary" onclick="addWatch()">Monitorar</button>
-          <button class="ghost" onclick="runMonitor()">Verificar Addons Agora</button>
-        </div>
-        <ul id="watchList" class="list"></ul>
+      <div class="addons-head" style="margin-top:0;">
+        <h2 id="myListHeading">Minha lista</h2>
+        <div id="myListFilters" class="addon-filters"></div>
+      </div>
+      <p style="margin-top:0;"><small>Ligue <strong>Monitorar</strong> nos que quer acompanhar: séries mostram o episódio mais novo e o próximo; filmes podem ser baixados pelo botão abaixo.</small></p>
+      <div id="myList" class="poster-grid"></div>
+      <div class="toolbar" style="margin:18px 0;">
+        <button id="runMonitorBtn" class="ghost" onclick="runMonitor()">Baixar filmes monitorados</button>
+        <span id="monitorStatus" class="status-line" role="status" style="margin:0;"></span>
       </div>
       <div class="card">
-        <h2>Fila de Downloads</h2>
+        <h2>Downloads</h2>
         <ul id="downloadsList" class="list"></ul>
       </div>
     </section>
@@ -577,6 +618,9 @@
         <option value="bottom">Embaixo</option><option value="raised">Um pouco acima</option><option value="top">No topo</option>
       </select></label>
       <h2>Vídeo</h2>
+      <label class="setting">Ao terminar <select id="autoNext" onchange="localStorage.setItem(AUTO_NEXT_KEY, this.value)">
+        <option value="direct">Emendar o próximo</option><option value="countdown">Contagem de 10 s</option><option value="off">Parar</option>
+      </select></label>
       <label class="setting">Velocidade <select id="playbackRate" onchange="setPlaybackRate(this.value)">
         <option value="0.75">0,75x</option><option value="1" selected>Normal</option><option value="1.25">1,25x</option><option value="1.5">1,5x</option><option value="2">2x</option>
       </select></label>
@@ -590,7 +634,7 @@
           <div id="detailInfo" class="detail-info"></div>
           <p id="modalDesc"></p>
           <div class="toolbar" style="margin-bottom:0;">
-            <button class="primary" id="modalWatchBtn">Monitorar / Baixar depois</button>
+            <button class="primary" id="detailSaveBtn" onclick="toggleSaved(openedTitle)"></button>
             <input id="dlnaControlUrl" placeholder="URL controle DLNA da TV (opcional)" style="flex:1; min-width:200px;" />
           </div>
         </div>
@@ -612,7 +656,7 @@
           <div id="modalStreams" class="streams-grid"></div>
         </div>
       </div>
-      <video id="videoPlayer" controls controlslist="nofullscreen" autoplay playsinline onended="offerNextEpisode()" onplay="cancelNextOffer()" onseeking="cancelNextOffer()"></video>
+      <video id="videoPlayer" controls controlslist="nofullscreen" autoplay playsinline onended="handleVideoEnded()" ontimeupdate="prepareNextEpisode()" onplay="cancelNextOffer()" onseeking="cancelNextOffer()"></video>
       <div id="nextCard" class="next-card" role="status">
         <small id="nextCountdown"></small>
         <div class="next-progress" aria-hidden="true"><div id="nextProgressBar"></div></div>
@@ -692,6 +736,7 @@
       document.querySelector(`nav.tabs button[data-tab="${name}"]`).classList.add('active');
       if (name === 'addons') refreshAddons();
       if (name === 'recommendations') loadRecommendations();
+      if (name === 'downloads') refreshLists();
     }
 
     function renderMovies(items, emptyMsg) {
@@ -703,22 +748,189 @@
         return;
       }
       status.innerHTML = `<small>${items.length} título(s) encontrado(s)</small>`;
-      grid.innerHTML = items.map(movieCardHtml).join('');
+      grid.innerHTML = items.map(item => movieCardHtml(item)).join('');
     }
 
-    function movieCardHtml(item) {
+    const SAVE_ICONS = `
+      <svg class="unsaved" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      <svg class="saved" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>`;
+    const MY_LIST_FILTERS = {
+      all: { label: 'Todos', matches: () => true },
+      movie: { label: 'Filmes', matches: e => e.media_type === 'movie' },
+      series: { label: 'Séries e animes', matches: e => e.media_type !== 'movie' },
+      monitored: { label: 'Monitorados', matches: e => e.enabled },
+    };
+    const NEW_EPISODE_DAYS = 7;
+    let myList = [];
+    let myListFilter = 'all';
+
+    const savedEntry = mediaId => myList.find(entry => entry.media_id === mediaId);
+
+    function paintSaveButton(button, saved, name) {
+      button.setAttribute('aria-pressed', saved);
+      button.title = saved ? 'Tirar da minha lista' : 'Salvar na minha lista';
+      button.setAttribute('aria-label', `${button.title}: ${name}`);
+    }
+
+    function refreshSaveButtons() {
+      document.querySelectorAll('.save-btn').forEach(button => {
+        const item = JSON.parse(button.closest('.movie-card').dataset.item);
+        paintSaveButton(button, Boolean(savedEntry(item.id)), item.name);
+      });
+      document.getElementById('detailSaveBtn').textContent =
+        openedTitle && savedEntry(openedTitle.media_id) ? '✓ Na minha lista' : '+ Minha lista';
+    }
+
+    function toggleSavedCard(event, button) {
+      event.stopPropagation();
+      const item = JSON.parse(button.closest('.movie-card').dataset.item);
+      toggleSaved({
+        media_id: item.id, media_type: item.type || item.media_type || 'movie', name: item.name,
+        addon_id: item.addon_id, poster: item.poster, background: item.background,
+      });
+    }
+
+    async function toggleSaved({ media_id, media_type, name, addon_id, poster, background }) {
+      const entry = savedEntry(media_id);
+      if (entry?.enabled && !confirm(`"${name}" está sendo monitorado. Tirar da lista mesmo assim?`)) return;
+      if (entry) {
+        await fetch('/api/watchlist/' + encodeURIComponent(entry.id), { method: 'DELETE' });
+      } else {
+        await fetch('/api/watchlist', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            media_id, media_type, title: name, addon_id, poster, background, preferred_quality: '1080p', monitor: false
+          })
+        });
+      }
+      await refreshMyList();
+    }
+
+    async function setMonitored(id, monitor) {
+      await fetch('/api/watchlist/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ monitor })
+      });
+      await refreshMyList();
+    }
+
+    async function refreshMyList() {
+      const list = await fetch('/api/watchlist').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (!list) return;
+      myList = list;
+      refreshSaveButtons();
+      renderMyList();
+    }
+
+    function setMyListFilter(name) {
+      myListFilter = name;
+      renderMyList();
+    }
+
+    function renderMyList() {
+      const count = name => myList.filter(MY_LIST_FILTERS[name].matches).length;
+      if (!count(myListFilter)) myListFilter = 'all';
+      document.getElementById('myListHeading').textContent = `Minha lista (${myList.length})`;
+      document.getElementById('myListFilters').innerHTML = Object.entries(MY_LIST_FILTERS)
+        .filter(([name]) => name === 'all' || count(name))
+        .map(([name, { label }]) => `<button aria-pressed="${name === myListFilter}" onclick="setMyListFilter('${name}')">${label} (${count(name)})</button>`)
+        .join('');
+      document.getElementById('myList').innerHTML = myList
+        .filter(MY_LIST_FILTERS[myListFilter].matches).map(listCardHtml).join('')
+        || '<small>Sua lista está vazia. Toque no + de um filme ou série para salvar aqui.</small>';
+      refreshSaveButtons();
+      document.getElementById('runMonitorBtn').disabled = !myList.some(e => e.enabled && e.media_type === 'movie');
+      if (document.getElementById('tab-downloads').classList.contains('active')) loadMonitoredEpisodes();
+    }
+
+    function listCardHtml(entry) {
+      const item = {
+        id: entry.media_id, type: entry.media_type, name: entry.title, addon_id: entry.addon_id,
+        poster: entry.poster, background: entry.background,
+      };
+      const id = escapeHtml(entry.id);
+      const episodes = entry.enabled && entry.media_type !== 'movie' ? `<div class="list-episodes" data-episodes-of="${id}">Verificando episódios...</div>` : '';
+      return movieCardHtml(item, `${episodes}
+        <label class="list-foot" onclick="event.stopPropagation()">
+          <input type="checkbox" role="switch" class="switch" data-id="${id}" ${entry.enabled ? 'checked' : ''} onchange="setMonitored(this.dataset.id, this.checked)" />
+          Monitorar
+        </label>`);
+    }
+
+    function loadMonitoredEpisodes() {
+      myList.filter(e => e.enabled && e.media_type !== 'movie').forEach(async entry => {
+        const meta = await fetchMeta({ id: entry.media_id, addon_id: entry.addon_id }, entry.media_type);
+        const box = document.querySelector(`[data-episodes-of="${CSS.escape(entry.id)}"]`);
+        if (box) box.innerHTML = episodeNewsHtml(meta.videos || []);
+      });
+    }
+
+    function episodeNewsHtml(videos) {
+      const dated = videos.filter(v => v.released && seasonOf(v) > 0)
+        .sort((a, b) => new Date(a.released) - new Date(b.released));
+      const latest = dated.filter(v => !isUpcoming(v)).at(-1);
+      const next = dated.find(isUpcoming);
+      const line = (label, v) => `<div>${label} ${escapeHtml(episodeTag(v))} • ${escapeHtml(shortDate(v.released))}</div>`;
+      const isNew = latest && Date.now() - new Date(latest.released) < NEW_EPISODE_DAYS * 24 * 60 * 60 * 1000;
+      return (latest ? line(isNew ? '<span class="new">Novo:</span>' : 'Último:', latest) : '')
+        + (next ? line('Próximo:', next) : '')
+        || 'Sem datas de episódios para este título.';
+    }
+
+    function shortDate(value) {
+      return new Date(value).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function movieCardHtml(item, footer = '') {
       const name = escapeHtml(item.name);
       const poster = item.poster
         ? `<img src="${escapeHtml(item.poster)}" alt="${name}" loading="lazy" />`
         : '<span>Sem pôster</span>';
+      const saved = Boolean(savedEntry(item.id));
+      const saveLabel = saved ? 'Tirar da minha lista' : 'Salvar na minha lista';
       return `
         <article class="movie-card" data-item="${escapeHtml(JSON.stringify(item))}" onclick="openDetail(JSON.parse(this.dataset.item))">
+          <button class="save-btn" aria-pressed="${saved}" aria-label="${saveLabel}: ${name}" title="${saveLabel}" onclick="toggleSavedCard(event, this)">${SAVE_ICONS}</button>
           <div class="poster-box">${poster}</div>
           <div class="movie-info">
             <div class="movie-title">${name}</div>
             <div class="badge">${escapeHtml(item.type || item.media_type || '')}</div>
           </div>
+          ${footer}
         </article>`;
+    }
+
+    const DISMISSED_UPDATE_KEY = 'dismissedUpdate';
+
+    async function checkForUpdate() {
+      const update = await fetch('/api/update').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (!update?.latest) return;
+      const latest = escapeHtml(update.latest);
+      const releaseUrl = escapeHtml(update.release_url);
+      // Mesmo depois de dispensar o aviso, o número da versão continua levando à atualização.
+      document.querySelector('.version').outerHTML =
+        `<a class="version" href="${releaseUrl}" target="_blank" rel="noopener noreferrer" title="Versão ${latest} disponível">v${escapeHtml(update.current)} • atualizar</a>`;
+      if (localStorage.getItem(DISMISSED_UPDATE_KEY) === update.latest) return;
+
+      const howTo = update.runs_on_windows
+        ? 'Baixe, feche o app e troque o .exe pelo novo na mesma pasta. Seus dados continuam lá.'
+        : 'No servidor, copie a versão nova e rode: docker compose up -d --build';
+      const download = update.download_url
+        ? `<a class="button primary" href="${escapeHtml(update.download_url)}">Baixar .exe</a>` : '';
+      const notice = document.getElementById('updateNotice');
+      notice.innerHTML = `
+        <div><strong>Versão ${latest} disponível</strong> (você usa a ${escapeHtml(update.current)})<small>${howTo}</small></div>
+        ${download}
+        <a class="button" href="${releaseUrl}" target="_blank" rel="noopener noreferrer">Ver novidades</a>
+        <button class="ghost" data-version="${latest}" onclick="dismissUpdate(this.dataset.version)">Agora não</button>`;
+      notice.hidden = false;
+    }
+
+    function dismissUpdate(version) {
+      localStorage.setItem(DISMISSED_UPDATE_KEY, version);
+      document.getElementById('updateNotice').hidden = true;
     }
 
     async function loadRecommendations() {
@@ -746,7 +958,7 @@
     function shelfHtml(shelf) {
       return `<section class="shelf">
         <div class="shelf-head"><h2>${escapeHtml(shelf.title)}</h2>${shelf.source ? `<small>${escapeHtml(shelf.source)}</small>` : ''}</div>
-        <div class="shelf-row">${shelf.items.map(movieCardHtml).join('')}</div>
+        <div class="shelf-row">${shelf.items.map(item => movieCardHtml(item)).join('')}</div>
       </section>`;
     }
 
@@ -912,16 +1124,7 @@
       document.getElementById('playerError').style.display = 'none';
       setBackdrop(item.background);
 
-      document.getElementById('modalWatchBtn').onclick = async () => {
-        await fetch('/api/watchlist', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ media_id: item.id, media_type: mediaType, title: item.name, preferred_quality: '1080p' })
-        });
-        refreshLists();
-        alert('Adicionado à Watchlist!');
-      };
-
+      refreshSaveButtons();
       document.getElementById('playerScreen').classList.add('active');
 
       // Só títulos de outra base (ex.: Kitsu) precisam esperar os detalhes, que trazem o id do IMDb.
@@ -960,7 +1163,8 @@
       }
     }
 
-    function stopPlayback() {
+    // "stayInPlayer" mantém a tela do player entre um episódio e outro, em vez de mostrar a página do título.
+    function stopPlayback({ stayInPlayer = false } = {}) {
       playbackId++;
       playingStream = null;
       cancelNextOffer();
@@ -977,7 +1181,7 @@
       video.removeAttribute('src');
       video.querySelectorAll('track').forEach(t => t.remove());
       video.load();
-      document.getElementById('playerStage').classList.remove('playing');
+      document.getElementById('playerStage').classList.toggle('playing', stayInPlayer);
       document.getElementById('nextEpisodeBtn').style.display = 'none';
       document.getElementById('playerError').style.display = 'none';
     }
@@ -1014,18 +1218,60 @@
       return rankBySimilarity(streams.filter(s => s.addonId === previous.addonId), previous)[0];
     }
 
-    function playNextEpisode() {
+    const AUTO_NEXT_KEY = 'autoNext';
+    const PREPARE_NEXT_SECONDS = 120;
+    // Vídeo curto demais costuma ser aviso de erro da fonte; emendar pularia vários episódios.
+    const MIN_EPISODE_SECONDS = 120;
+    const OTHER_ADDON_WAIT_MS = 4000;
+    let preparedStreams = null;
+
+    const autoNextMode = () => localStorage.getItem(AUTO_NEXT_KEY) || 'direct';
+
+    function handleVideoEnded() {
+      const mode = autoNextMode();
+      const isRealEpisode = document.getElementById('videoPlayer').duration >= MIN_EPISODE_SECONDS;
+      if (mode === 'direct' && isRealEpisode) playNextEpisode();
+      else if (mode !== 'off') offerNextEpisode();
+    }
+
+    // Busca as fontes do próximo episódio antes do fim, para a troca ser imediata.
+    async function prepareNextEpisode() {
+      const { duration, currentTime } = document.getElementById('videoPlayer');
+      const next = nextEpisode();
+      if (!playingStream || !next || autoNextMode() === 'off' || preparedStreams?.id === next.id) return;
+      if (!Number.isFinite(duration) || duration - currentTime > PREPARE_NEXT_SECONDS) return;
+      const prepared = { id: next.id, streams: [], ready: false };
+      preparedStreams = prepared;
+      const url = liveUrl('streams', episodeMedia(next));
+      await readJsonLines(url, undefined, ({ streams }) => prepared.streams.push(...streams)).catch(() => {});
+      prepared.ready = prepared.streams.length > 0;
+    }
+
+    async function playNextEpisode() {
       const next = nextEpisode();
       const previous = playingStream;
       if (!next || !previous) return;
-      stopPlayback();
-      const lobbyId = playbackId;
-      selectEpisode(next.id, streams => {
-        // Só toca sozinho se o usuário não escolheu outro stream enquanto carregava.
-        if (lobbyId !== playbackId) return;
+      stopPlayback({ stayInPlayer: true });
+      const transitionId = playbackId;
+      const nextName = [episodeTag(next), episodeTitle(next)].filter(Boolean).join(' ');
+      document.getElementById('playerTitle').textContent = `${episodeState.seriesName} - ${nextName}`;
+      document.getElementById('playerInfo').textContent = '';
+      showPlayerMessage(`A seguir: ${nextName}`, true);
+
+      // Se o usuário voltar ou escolher outra fonte enquanto carrega, a troca automática desiste.
+      const play = stream => { if (stream && transitionId === playbackId) playStream(stream); };
+      let otherAddonTimer = null;
+      await selectEpisode(next.id, streams => {
         const match = findSimilarStream(streams, previous);
-        if (match) playStream(match);
+        if (match) play(match);
+        else otherAddonTimer ??= setTimeout(() => play(rankBySimilarity(currentStreams, previous)[0]), OTHER_ADDON_WAIT_MS);
       });
+      clearTimeout(otherAddonTimer);
+      if (transitionId !== playbackId) return;
+      play(rankBySimilarity(currentStreams, previous)[0]);
+      if (transitionId !== playbackId) return;
+      stopPlayback();
+      showPlayerMessage('Nenhuma fonte para o próximo episódio agora. Escolha outro ou tente mais tarde.');
     }
 
     function offerNextEpisode() {
@@ -1054,6 +1300,7 @@
 
     function resetEpisodes() {
       streamAddonFilter = '';
+      preparedStreams = null;
       episodeState = { videos: [], selectedId: null, mediaType: '', seriesName: '' };
       document.getElementById('playerLobby').classList.remove('has-episodes', 'episode-open');
       document.getElementById('episodesList').innerHTML = '';
@@ -1173,8 +1420,16 @@
       showEpisodeSeason(video);
       markActiveEpisode();
 
-      const fullTitle = [episodeState.seriesName, episodeTag(video), episodeTitle(video)].filter(Boolean).join(' - ');
-      loadStreamsFor({ mediaType: episodeState.mediaType, id, alternateId: video.alternateId, title: fullTitle }, onStreams);
+      return loadStreamsFor(episodeMedia(video), onStreams);
+    }
+
+    function episodeMedia(video) {
+      return {
+        mediaType: episodeState.mediaType,
+        id: video.id,
+        alternateId: video.alternateId,
+        title: [episodeState.seriesName, episodeTag(video), episodeTitle(video)].filter(Boolean).join(' - '),
+      };
     }
 
     function closeEpisode() {
@@ -1237,6 +1492,12 @@
         status.textContent = 'Buscando em mais addons...';
         onStreams(batch);
       };
+
+      if (preparedStreams?.ready && preparedStreams.id === media.id) {
+        addBatch({ streams: preparedStreams.streams });
+        status.remove();
+        return;
+      }
 
       const failed = await readJsonLines(liveUrl('streams', media), streamsAbort.signal, addBatch).then(() => false, () => true);
       if (requestId !== streamsRequestId) return;
@@ -1692,13 +1953,7 @@
     const mediaTypeOf = mediaId => (/:\d+(:\d+)?$/.test(mediaId.replace(/^kitsu:\d+/, 'kitsu')) ? 'series' : 'movie');
 
     async function refreshLists() {
-      const [watch, dls] = await Promise.all([
-        fetch('/api/watchlist').then(r => r.json()),
-        fetch('/api/downloads').then(r => r.json()),
-      ]);
-      document.getElementById('watchList').innerHTML = watch.length
-        ? watch.map(w => `<li><span>${w.title} <small>${w.media_type} • ${w.preferred_quality || 'qualquer'}</small></span></li>`).join('')
-        : '<li><small>Nenhum título monitorado.</small></li>';
+      const [dls] = await Promise.all([fetch('/api/downloads').then(r => r.json()), refreshMyList()]);
       document.getElementById('downloadsList').innerHTML = dls.length
         ? dls.map(d => `<li><span>${escapeHtml(d.title)} <small>${d.status} (${d.progress_bytes} bytes)</small></span>${d.status === 'completed' ? `<button class="primary" data-title="${escapeHtml(d.title)}" data-media-id="${escapeHtml(d.media_id)}" onclick="playMedia('/media/${d.id}', this.dataset.title, mediaTypeOf(this.dataset.mediaId), this.dataset.mediaId)">Assistir</button>` : ''}</li>`).join('')
         : '<li><small>Nenhum download na fila.</small></li>';
@@ -2008,6 +2263,39 @@
       return true;
     }
 
+    async function exportAddons() {
+      const res = await fetch('/api/addons/backup').catch(() => null);
+      if (!res?.ok) {
+        showStatus('installStatus', 'Não foi possível exportar os addons.', true);
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = `stream4fun-addons-${new Date().toLocaleDateString('sv-SE')}.json`;
+      link.click();
+      // O navegador ainda lê o endereço logo após o clique.
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      showStatus('installStatus', `${installedAddons.length} addon(s) exportado(s) para ${link.download}, na pasta de downloads.`);
+    }
+
+    async function importAddonsFile(input) {
+      const [file] = input.files;
+      input.value = '';
+      if (!file) return;
+      const res = await fetch('/api/addons/backup', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: await file.text()
+      }).catch(() => null);
+      if (!res?.ok) {
+        showStatus('installStatus', 'Este arquivo não é uma exportação de addons do Stream4Fun.', true);
+        return;
+      }
+      const { installed, failed } = await res.json();
+      await afterAddonsChanged();
+      showStatus('installStatus', `${installed.length} addon(s) importado(s)${failed.length ? `, ${failed.length} com endereço inválido` : ''}.`);
+    }
+
     async function showImportResult(res) {
       const data = await res.json();
       if (!res.ok) {
@@ -2054,19 +2342,19 @@
       await afterAddonsChanged();
     }
 
-    async function addWatch() {
-      await fetch('/api/watchlist', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ media_id: watchId.value, media_type: watchType.value, title: watchTitle.value, preferred_quality: watchQuality.value || null })
-      });
-      watchId.value = ''; watchTitle.value = '';
-      refreshLists();
-    }
-
     async function runMonitor() {
-      await fetch('/api/monitor/run', { method: 'POST' });
-      refreshLists();
+      const button = document.getElementById('runMonitorBtn');
+      button.disabled = true;
+      showStatus('monitorStatus', 'Procurando e baixando. Pode demorar, dependendo do tamanho dos filmes...');
+      const res = await fetch('/api/monitor/run', { method: 'POST' }).catch(() => null);
+      const report = res?.ok ? await res.json() : null;
+      await refreshLists();
+      if (!report) {
+        showStatus('monitorStatus', 'O download falhou. A fonte pode estar fora do ar; tente mais tarde.', true);
+        return;
+      }
+      const found = report.enqueued_downloads.length;
+      showStatus('monitorStatus', found ? `${found} filme(s) baixado(s).` : 'Nada novo para baixar agora.');
     }
 
     // A lista pode ter mudado em outra aba ou janela.
@@ -2088,6 +2376,7 @@
       if (!event.target.closest('#playerSettings, #playerSettingsBtn')) togglePlayerSettings(false);
     });
     applySubtitleStyle();
+    document.getElementById('autoNext').value = autoNextMode();
 
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
@@ -2100,6 +2389,7 @@
     refreshLists();
     refreshAddons();
     loadCatalogs();
+    checkForUpdate();
   </script>
 </body>
 </html>

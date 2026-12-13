@@ -1,10 +1,19 @@
+mod auth;
+mod config;
+mod guard;
 mod hls;
 mod recommendations;
+mod update;
+
+pub use auth::Access;
+pub use config::Config;
+pub use update::UpdateChecker;
 
 use axum::{
     body::Body,
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
+    middleware::from_fn_with_state,
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -24,12 +33,11 @@ use stream4fun_core::{
     db::Database,
     download::{DownloadEngine, DownloadManager, DownloadSource, ExternalRpcEngine, HttpDownloadEngine},
     error::{CoreError, CoreResult},
-    monitor::{DirectHttpPreferredFilter, MonitorService, QualityPreferenceFilter, StreamFilter},
+    monitor::{DirectHttpPreferredFilter, MonitorService, QualityPreferenceFilter, StreamFilter, WatchlistEntry},
     recommend::{AniListSource, AnimeListAccount, ImdbSource, RecommendationService},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
-use tower_http::cors::CorsLayer;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -44,6 +52,8 @@ pub struct AppState {
     pub downloads: DownloadManager,
     pub monitor: Arc<MonitorService>,
     pub cast_targets: Arc<HashMap<String, Arc<dyn MediaTarget>>>,
+    pub access: Arc<Access>,
+    pub updates: Arc<UpdateChecker>,
 }
 
 impl AppState {
@@ -82,6 +92,7 @@ impl AppState {
 
         Ok(Self {
             db,
+            updates: Arc::new(UpdateChecker::new(media_http.clone())),
             recommendations,
             anime_list: Arc::new(AnimeListAccount::new(AniListSource::new(media_http.clone()))),
             manifests: ManifestCache::new(addon_client.clone()),
@@ -90,6 +101,7 @@ impl AppState {
             downloads,
             monitor,
             cast_targets: Arc::new(cast_targets),
+            access: Arc::default(),
         })
     }
 
@@ -190,9 +202,13 @@ impl IntoResponse for ApiError {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index_html))
+        .route("/login", get(auth::login_page).post(auth::login))
+        .route("/logout", post(auth::logout))
         .route("/api/health", get(health))
+        .route("/api/update", get(update::check))
         .route("/api/addons", get(list_addons).post(install_addon))
         .route("/api/addons/import-urls", post(import_addon_urls))
+        .route("/api/addons/backup", get(export_addons).post(restore_addons))
         .route("/api/addons/import-stremio", post(import_stremio_addons))
         .route("/api/addons/details", get(list_addon_details))
         .route("/api/addons/discover", get(discover_addons))
@@ -224,22 +240,28 @@ pub fn build_router(state: AppState) -> Router {
             post(recommendations::record_history).delete(recommendations::clear_history),
         )
         .route("/api/watchlist", get(list_watchlist).post(add_watchlist))
-        .route("/api/watchlist/:id", delete(delete_watchlist))
+        .route("/api/watchlist/:id", delete(delete_watchlist).patch(update_watchlist))
         .route("/api/monitor/run", post(run_monitor))
         .route("/api/downloads", get(list_downloads).post(enqueue_download))
         .route("/api/cast/play", post(cast_play))
         .route("/media/:download_id", get(serve_media))
-        .layer(CorsLayer::permissive())
+        // The last layer added runs first: other sites are refused before anything else.
+        .layer(from_fn_with_state(state.clone(), auth::require_login))
+        .layer(from_fn_with_state(state.clone(), guard::only_own_page))
         .with_state(state)
 }
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-async fn index_html() -> Html<String> {
+const LOGOUT_BUTTON: &str =
+    r#"<form method="post" action="/logout"><button class="ghost">Sair</button></form>"#;
+
+async fn index_html(State(state): State<AppState>) -> Html<String> {
     let page = tokio::fs::read_to_string("crates/server/src/ui.html")
         .await
         .unwrap_or_else(|_| include_str!("ui.html").to_string());
-    Html(page.replace("{{version}}", APP_VERSION))
+    let logout = if state.access.requires_login() { LOGOUT_BUTTON } else { "" };
+    Html(page.replace("{{version}}", APP_VERSION).replace("{{logout}}", logout))
 }
 
 async fn health() -> Json<serde_json::Value> {
@@ -343,6 +365,62 @@ async fn import_addon_urls(
     Json(req): Json<ImportUrlsRequest>,
 ) -> Json<ImportReport> {
     Json(install_addon_batch(&state, req.urls).await)
+}
+
+const BACKUP_APP: &str = "stream4fun";
+
+/// File the user keeps to move their addons to another computer. It holds the full
+/// addresses, which may include personal configuration codes.
+#[derive(Serialize, Deserialize)]
+struct AddonBackup {
+    app: String,
+    version: String,
+    addons: Vec<InstalledAddon>,
+}
+
+async fn export_addons(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let backup = AddonBackup {
+        app: BACKUP_APP.to_string(),
+        version: APP_VERSION.to_string(),
+        addons: state.db.list_addons()?,
+    };
+    let file = serde_json::to_string_pretty(&backup).map_err(CoreError::Serde)?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_DISPOSITION, "attachment")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(file))
+        .map_err(|e| ApiError(CoreError::Cast(e.to_string())))
+}
+
+/// Restores without contacting the addons, so the ones offline right now are kept too.
+async fn restore_addons(
+    State(state): State<AppState>,
+    Json(backup): Json<AddonBackup>,
+) -> Result<Json<ImportReport>, ApiError> {
+    if backup.app != BACKUP_APP {
+        return Err(ApiError(CoreError::InvalidUrl("not a Stream4Fun addon backup".into())));
+    }
+    let mut report = ImportReport { installed: Vec::new(), failed: Vec::new() };
+    for addon in backup.addons {
+        let url = addon.manifest_url.clone();
+        match restore_addon(&state, addon) {
+            Ok(addon) => report.installed.push(addon),
+            Err(err) => report.failed.push(ImportFailure { url, error: err.to_string() }),
+        }
+    }
+    state.warm_manifests();
+    Ok(Json(report))
+}
+
+fn restore_addon(state: &AppState, addon: InstalledAddon) -> CoreResult<InstalledAddon> {
+    let (manifest_url, base_url) = AddonClient::normalize_manifest_url(&addon.manifest_url)?;
+    if addon.id.trim().is_empty() || addon.name.trim().is_empty() {
+        return Err(CoreError::InvalidUrl("addon without id or name".into()));
+    }
+    let addon = InstalledAddon { manifest_url, base_url, ..addon };
+    state.db.upsert_addon(&addon)?;
+    Ok(addon)
 }
 
 #[derive(Deserialize)]
@@ -1061,6 +1139,12 @@ struct AddWatchlistRequest {
     media_type: String,
     title: String,
     preferred_quality: Option<String>,
+    /// `false` only saves the title in the list.
+    #[serde(default = "default_true")]
+    monitor: bool,
+    addon_id: Option<String>,
+    poster: Option<String>,
+    background: Option<String>,
 }
 
 async fn list_watchlist(
@@ -1074,13 +1158,37 @@ async fn add_watchlist(
     State(state): State<AppState>,
     Json(req): Json<AddWatchlistRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let entry = state.monitor.add_watchlist_item(
-        &req.media_id,
-        &req.media_type,
-        &req.title,
-        req.preferred_quality,
-    )?;
+    if req.media_id.trim().is_empty() || req.title.trim().is_empty() {
+        return Err(ApiError(CoreError::InvalidUrl("media_id and title are required".into())));
+    }
+    let entry = state.monitor.add_watchlist_item(WatchlistEntry {
+        id: String::new(),
+        media_id: req.media_id,
+        media_type: req.media_type,
+        title: req.title,
+        preferred_quality: req.preferred_quality,
+        enabled: req.monitor,
+        addon_id: req.addon_id,
+        poster: req.poster,
+        background: req.background,
+    })?;
     Ok(Json(serde_json::to_value(entry).map_err(CoreError::Serde)?))
+}
+
+#[derive(Deserialize)]
+struct UpdateWatchlistRequest {
+    monitor: bool,
+}
+
+async fn update_watchlist(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateWatchlistRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !state.db.set_watchlist_enabled(&id, req.monitor)? {
+        return Err(ApiError(CoreError::NotFound(format!("watchlist item {id}"))));
+    }
+    Ok(Json(serde_json::json!({ "id": id, "enabled": req.monitor })))
 }
 
 async fn delete_watchlist(

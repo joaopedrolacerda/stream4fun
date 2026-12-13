@@ -13,6 +13,17 @@ pub struct Database {
     conn: Arc<Mutex<Connection>>,
 }
 
+/// Databases created by earlier versions lack the columns added later.
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str) -> CoreResult<()> {
+    let exists = conn
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?
+        .exists(params![column])?;
+    if !exists {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"), [])?;
+    }
+    Ok(())
+}
+
 impl Database {
     pub fn open(path: &Path) -> CoreResult<Self> {
         if let Some(parent) = path.parent() {
@@ -94,6 +105,9 @@ impl Database {
             );
             ",
         )?;
+        for column in ["addon_id", "poster", "background"] {
+            add_column_if_missing(&conn, "watchlist", column)?;
+        }
         Ok(())
     }
 
@@ -231,28 +245,47 @@ impl Database {
     pub fn insert_watchlist(&self, entry: &WatchlistEntry) -> CoreResult<()> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO watchlist (id, media_id, media_type, title, preferred_quality, enabled)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO watchlist
+               (id, media_id, media_type, title, preferred_quality, enabled, addon_id, poster, background)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(media_id) DO UPDATE SET
                title = excluded.title,
                preferred_quality = excluded.preferred_quality,
-               enabled = excluded.enabled",
+               enabled = excluded.enabled,
+               addon_id = COALESCE(excluded.addon_id, addon_id),
+               poster = COALESCE(excluded.poster, poster),
+               background = COALESCE(excluded.background, background)",
             params![
                 entry.id,
                 entry.media_id,
                 entry.media_type,
                 entry.title,
                 entry.preferred_quality,
-                entry.enabled as i32
+                entry.enabled as i32,
+                entry.addon_id,
+                entry.poster,
+                entry.background
             ],
         )?;
         Ok(())
     }
 
+    pub fn set_watchlist_enabled(&self, id: &str, enabled: bool) -> CoreResult<bool> {
+        let conn = self.lock();
+        let affected = conn.execute(
+            "UPDATE watchlist SET enabled = ?2 WHERE id = ?1",
+            params![id, enabled as i32],
+        )?;
+        Ok(affected > 0)
+    }
+
+    /// Most recently added first.
+
     pub fn list_watchlist(&self) -> CoreResult<Vec<WatchlistEntry>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, media_id, media_type, title, preferred_quality, enabled FROM watchlist ORDER BY title",
+            "SELECT id, media_id, media_type, title, preferred_quality, enabled, addon_id, poster, background
+             FROM watchlist ORDER BY rowid DESC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(WatchlistEntry {
@@ -262,6 +295,9 @@ impl Database {
                 title: row.get(3)?,
                 preferred_quality: row.get(4)?,
                 enabled: row.get::<_, i32>(5)? != 0,
+                addon_id: row.get(6)?,
+                poster: row.get(7)?,
+                background: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -406,6 +442,39 @@ mod tests {
         let addons = db.list_addons().unwrap();
         assert_eq!(addons.len(), 1);
         assert_eq!(addons[0].base_url, "https://a.com/new");
+    }
+
+    #[test]
+    fn upgrades_a_list_created_by_an_earlier_version() {
+        let dir = std::env::temp_dir().join(format!("s4f-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE watchlist (id TEXT PRIMARY KEY, media_id TEXT NOT NULL UNIQUE,
+                   media_type TEXT NOT NULL, title TEXT NOT NULL, preferred_quality TEXT,
+                   enabled INTEGER NOT NULL DEFAULT 1);
+                 INSERT INTO watchlist VALUES ('1', 'tt1', 'movie', 'Old', NULL, 1);",
+            )
+            .unwrap();
+
+        let db = Database::open(&path).unwrap();
+        assert!(db.set_watchlist_enabled("1", false).unwrap());
+        db.insert_watchlist(&WatchlistEntry {
+            id: "2".into(),
+            media_id: "tt2".into(),
+            media_type: "movie".into(),
+            title: "New".into(),
+            poster: Some("https://example.com/p.jpg".into()),
+            ..WatchlistEntry::default()
+        })
+        .unwrap();
+        let list = db.list_watchlist().unwrap();
+        assert_eq!((list[0].title.as_str(), list[1].title.as_str()), ("New", "Old"));
+        assert!(list[0].poster.is_some() && !list[1].enabled);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

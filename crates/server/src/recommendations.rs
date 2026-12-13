@@ -173,7 +173,7 @@ fn choose_seeds(
         .iter()
         .filter(|entry| entry.media_type == "anime" || is_anime_id(&entry.media_id))
         .map(|entry| Seed {
-            heading: format!("Porque você monitora {}", entry.title),
+            heading: format!("Porque {} está na sua lista", entry.title),
             name: entry.title.clone(),
             media_type: entry.media_type.clone(),
             genres: Vec::new(),
@@ -251,8 +251,8 @@ mod tests {
             media_id: media_id.into(),
             media_type: "series".into(),
             title: title.into(),
-            preferred_quality: None,
             enabled: true,
+            ..WatchlistEntry::default()
         };
         let favorites = [FavoriteAnime { anilist_id: 7, name: "Favorite".into() }];
         let watchlist = [watch("kitsu:1", "Anime"), watch("tt2", "No genre")];

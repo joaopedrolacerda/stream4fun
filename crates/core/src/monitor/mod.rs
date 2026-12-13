@@ -7,7 +7,9 @@ use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A title in the user's list. Saving and monitoring are independent: only `enabled` entries
+/// are looked up by the monitor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WatchlistEntry {
     pub id: String,
     pub media_id: String,
@@ -15,6 +17,17 @@ pub struct WatchlistEntry {
     pub title: String,
     pub preferred_quality: Option<String>,
     pub enabled: bool,
+    pub addon_id: Option<String>,
+    pub poster: Option<String>,
+    pub background: Option<String>,
+}
+
+impl WatchlistEntry {
+    /// The id names a series as a whole (`tt1`, `kitsu:1`), not one episode (`tt1:2:3`).
+    pub fn is_whole_series(&self) -> bool {
+        let title_parts = if self.media_id.starts_with("tt") { 1 } else { 2 };
+        self.media_type != "movie" && self.media_id.split(':').count() <= title_parts
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,23 +105,12 @@ impl MonitorService {
         }
     }
 
-    pub fn add_watchlist_item(
-        &self,
-        media_id: &str,
-        media_type: &str,
-        title: &str,
-        preferred_quality: Option<String>,
-    ) -> CoreResult<WatchlistEntry> {
-        let entry = WatchlistEntry {
-            id: Uuid::new_v4().to_string(),
-            media_id: media_id.to_string(),
-            media_type: media_type.to_string(),
-            title: title.to_string(),
-            preferred_quality,
-            enabled: true,
-        };
+    /// Adds the title or updates it when already in the list. The entry's id is assigned here.
+    pub fn add_watchlist_item(&self, entry: WatchlistEntry) -> CoreResult<WatchlistEntry> {
+        let entry = WatchlistEntry { id: Uuid::new_v4().to_string(), ..entry };
         self.db.insert_watchlist(&entry)?;
-        Ok(entry)
+        let saved = self.db.list_watchlist()?.into_iter().find(|e| e.media_id == entry.media_id);
+        Ok(saved.unwrap_or(entry))
     }
 
     pub fn select_best_stream<'a>(
@@ -132,14 +134,15 @@ impl MonitorService {
         })
     }
 
-    /// Runs one monitoring pass over all enabled watchlist items.
+    /// Runs one monitoring pass over all enabled watchlist items. Whole series are left out:
+    /// without an episode, addons would return an arbitrary one.
     pub async fn run_once(&self, auto_process: bool) -> CoreResult<MonitorRunReport> {
         let watchlist = self.db.list_watchlist()?;
         let addons = self.db.list_addons()?;
         let mut enqueued = Vec::new();
         let mut checked = 0;
 
-        for entry in watchlist.into_iter().filter(|w| w.enabled) {
+        for entry in watchlist.into_iter().filter(|w| w.enabled && !w.is_whole_series()) {
             checked += 1;
             if self.db.has_active_or_completed_download(&entry.media_id)? {
                 continue;
@@ -187,6 +190,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tells_series_from_episodes() {
+        let entry = |media_type: &str, media_id: &str| WatchlistEntry {
+            media_type: media_type.into(),
+            media_id: media_id.into(),
+            ..WatchlistEntry::default()
+        };
+        assert!(entry("series", "tt1").is_whole_series());
+        assert!(entry("anime", "kitsu:1").is_whole_series());
+        assert!(!entry("series", "tt1:1:2").is_whole_series());
+        assert!(!entry("series", "kitsu:1:2").is_whole_series());
+        assert!(!entry("movie", "tt1").is_whole_series());
+    }
+
+    #[test]
     fn prefers_matching_quality_and_http_stream() {
         let filters: Vec<Arc<dyn StreamFilter>> = vec![
             Arc::new(QualityPreferenceFilter),
@@ -199,6 +216,7 @@ mod tests {
             title: "Sample Movie".into(),
             preferred_quality: Some("1080p".into()),
             enabled: true,
+            ..WatchlistEntry::default()
         };
         let streams = vec![
             StreamItem {

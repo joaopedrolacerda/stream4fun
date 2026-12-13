@@ -6,3 +6,9 @@
 
 # Configuração pessoal de ferramentas
 .claude/settings.local.json
+
+# Exportações de addons (podem conter códigos pessoais)
+stream4fun-addons-*.json
+
+# Senha do homelab
+.env

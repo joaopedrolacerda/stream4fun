@@ -86,6 +86,8 @@ Aplicativo leve de mídia rodando no PC (**Rust**) com interface desktop/web de 
 ## 7. Segurança e Rede Local
 
 - Por padrão, o servidor local deve escutar apenas em `127.0.0.1`.
+- A API só aceita a própria página do app e programas locais: pedidos de outros sites abertos no navegador e nomes de domínio apontados para esta máquina são recusados (`guard.rs`). Não habilitar CORS permissivo.
+- Para abrir na rede (`STREAM4FUN_ADDR`), a senha (`STREAM4FUN_PASSWORD`) é obrigatória: sem ela o servidor se recusa a iniciar. Acesso por IP é aceito; nomes de domínio precisam estar em `STREAM4FUN_ALLOWED_HOSTS`.
 - A exposição na rede local (`0.0.0.0` / LAN) para uso do **Android TV** e **DLNA** deve ser explícita/configurável e contar com mecanismo simples de pareamento ou token para evitar acesso não autorizado na rede.
 
 ---
