@@ -176,6 +176,9 @@ pub struct CatalogItem {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub genres: serde_json::Value,
+    /// Release year as the addon writes it, e.g. "2026" or "2024–".
+    #[serde(default, rename = "releaseInfo", skip_serializing_if = "Option::is_none")]
+    pub release_info: Option<String>,
 }
 
 impl CatalogItem {

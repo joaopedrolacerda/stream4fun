@@ -238,6 +238,7 @@ impl Media {
             background: self.banner_image,
             description: None,
             genres: serde_json::Value::Null,
+            release_info: None,
         })
     }
 }
@@ -260,7 +261,7 @@ impl RecommendationSource for AniListSource {
         let query = format!(
             "query($id: Int, $search: String) {{ \
                Media(id: $id, search: $search, type: ANIME, sort: SEARCH_MATCH) {{ \
-               recommendations(perPage: 25, sort: RATING_DESC) {{ \
+               recommendations(perPage: 40, sort: RATING_DESC) {{ \
                  nodes {{ mediaRecommendation {{ {MEDIA_FIELDS} }} }} }} }} }}"
         );
         let variables = match seed.anilist_id {

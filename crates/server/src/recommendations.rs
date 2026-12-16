@@ -1,6 +1,7 @@
 use crate::{ApiError, AppState};
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use stream4fun_core::{
     addon::{CatalogItem, InstalledAddon},
@@ -10,9 +11,10 @@ use stream4fun_core::{
 };
 
 const HISTORY_SHELF_SIZE: u32 = 20;
-const MAX_SEEDS: usize = 4;
+const MAX_SEEDS: usize = 8;
 /// Keeps room for both recent plays and favorites among the seeds.
-const SEEDS_PER_ORIGIN: usize = 2;
+const SEEDS_PER_ORIGIN: usize = 4;
+const MAX_GENRE_SHELVES: usize = 3;
 const ANILIST_USER_SETTING: &str = "anilist_user";
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const ANIME_ID_PREFIXES: &[&str] = &["kitsu:", "mal:", "anilist:", "anidb:"];
@@ -57,7 +59,8 @@ pub(crate) async fn list(
         loaded_list.ok().flatten().unwrap_or_default();
     rotate_daily(&mut favorites);
 
-    let seeds = choose_seeds(&history, &favorites, &state.db.list_watchlist()?);
+    let mut seeds = choose_seeds(&history, &favorites, &state.db.list_watchlist()?);
+    seeds.extend(genre_seeds(&history));
     let mut suggested = state.recommendations.shelves(&seeds).await;
     for shelf in &mut suggested {
         shelf.items.retain(|item| !known_ids.contains(&item.id));
@@ -73,9 +76,13 @@ pub(crate) async fn list(
         from_list("Na sua lista para assistir", planned),
     ];
 
+    let mut listed: Vec<Shelf> = own.into_iter().chain(suggested).collect();
+    let watched_ids: HashSet<String> = history.iter().map(|entry| entry.media_id.clone()).collect();
+    drop_repeats(&mut listed, &watched_ids);
+
     let addons = state.enabled_addons()?;
     let mut shelves = Vec::new();
-    for shelf in own.into_iter().chain(suggested) {
+    for shelf in listed {
         shelves.push(openable(&state, &addons, shelf).await);
     }
     shelves.retain(|shelf| !shelf.items.is_empty());
@@ -85,6 +92,16 @@ pub(crate) async fn list(
         shelves.insert(0, history_shelf(history, &addons));
     }
     Ok(Json(RecommendationsResponse { has_history, anilist_user, anilist_unavailable, shelves }))
+}
+
+/// Each title stays only on the first shelf it appears on, and watched titles on none;
+/// shelves left empty are removed.
+fn drop_repeats(shelves: &mut Vec<Shelf>, watched_ids: &HashSet<String>) {
+    let mut shown: HashSet<String> = watched_ids.clone();
+    for shelf in shelves.iter_mut() {
+        shelf.items.retain(|item| shown.insert(item.id.clone()));
+    }
+    shelves.retain(|shelf| !shelf.items.is_empty());
 }
 
 /// Starts from a different favorite each day, so the suggestions do not go stale.
@@ -215,6 +232,69 @@ fn choose_seeds(
     seeds
 }
 
+/// One shelf per (type, genre) pair the user watches most; ties go to the most recent play.
+fn genre_seeds(history: &[HistoryEntry]) -> Vec<Seed> {
+    let mut counts: Vec<((&str, &str), usize)> = Vec::new();
+    let movies_and_series = history.iter().filter(|entry| {
+        !entry.is_anime
+            && !is_anime_id(&entry.media_id)
+            && matches!(entry.media_type.as_str(), "movie" | "series")
+    });
+    for entry in movies_and_series {
+        for genre in &entry.genres {
+            let pair = (entry.media_type.as_str(), genre.as_str());
+            match counts.iter_mut().find(|(known, _)| *known == pair) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((pair, 1)),
+            }
+        }
+    }
+    // Stable sort: equal counts keep first-seen order, i.e. the most recent play first.
+    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    counts
+        .into_iter()
+        .take(MAX_GENRE_SHELVES)
+        .map(|((media_type, genre), _)| {
+            let kind = if media_type == "movie" { "filmes" } else { "séries" };
+            Seed {
+                heading: format!("Mais {kind} de {}", genre_label(genre)),
+                name: format!("genre:{media_type}:{genre}"),
+                media_type: media_type.to_string(),
+                genres: vec![genre.to_string()],
+                is_anime: false,
+                anilist_id: None,
+            }
+        })
+        .collect()
+}
+
+/// Cinemeta's genres in Portuguese; any other genre is shown as the addon wrote it.
+fn genre_label(genre: &str) -> String {
+    let label = match genre {
+        "Action" => "ação",
+        "Adventure" => "aventura",
+        "Animation" => "animação",
+        "Biography" => "biografia",
+        "Comedy" => "comédia",
+        "Crime" => "crime",
+        "Documentary" => "documentário",
+        "Drama" => "drama",
+        "Family" => "família",
+        "Fantasy" => "fantasia",
+        "History" => "história",
+        "Horror" => "terror",
+        "Mystery" => "mistério",
+        "Romance" => "romance",
+        "Sci-Fi" => "ficção científica",
+        "Sport" => "esporte",
+        "Thriller" => "suspense",
+        "War" => "guerra",
+        "Western" => "faroeste",
+        other => other,
+    };
+    label.to_string()
+}
+
 fn is_anime_id(id: &str) -> bool {
     ANIME_ID_PREFIXES.iter().any(|prefix| id.starts_with(prefix))
 }
@@ -235,6 +315,7 @@ fn history_shelf(history: Vec<HistoryEntry>, addons: &[InstalledAddon]) -> Opena
                     background: entry.background,
                     description: None,
                     genres: serde_json::Value::Null,
+                    release_info: None,
                 },
             })
         })
@@ -292,5 +373,67 @@ mod tests {
         assert_eq!(names, ["Played", "Favorite", "Anime"]);
         assert!(!seeds[0].is_anime && seeds[2].is_anime);
         assert_eq!(seeds[1].anilist_id, Some(7));
+    }
+
+    fn played(name: &str, media_type: &str, genres: &[&str], is_anime: bool) -> HistoryEntry {
+        HistoryEntry {
+            media_id: name.into(),
+            media_type: media_type.into(),
+            name: name.into(),
+            addon_id: None,
+            poster: None,
+            background: None,
+            genres: genres.iter().map(|g| g.to_string()).collect(),
+            is_anime,
+            last_episode: None,
+        }
+    }
+
+    #[test]
+    fn genre_shelves_follow_most_watched_genres() {
+        let history = [
+            played("a", "series", &["Drama", "Crime"], false),
+            played("b", "series", &["Drama"], false),
+            played("c", "movie", &["Sci-Fi"], false),
+            played("d", "series", &["Action"], true),
+            played("e", "series", &["Action"], true),
+        ];
+        let seeds = genre_seeds(&history);
+        let headings: Vec<_> = seeds.iter().map(|s| s.heading.as_str()).collect();
+        assert_eq!(
+            headings,
+            ["Mais séries de drama", "Mais séries de crime", "Mais filmes de ficção científica"]
+        );
+        assert_eq!(seeds[2].media_type, "movie");
+        assert!(seeds.iter().all(|s| s.genres.len() == 1 && !s.is_anime));
+        assert!(genre_seeds(&[played("x", "series", &[], false)]).is_empty());
+    }
+
+    #[test]
+    fn each_title_shows_once_and_watched_ones_never() {
+        let shelf = |title: &str, ids: &[&str]| Shelf {
+            title: title.into(),
+            source: String::new(),
+            items: ids
+                .iter()
+                .map(|id| {
+                    serde_json::from_value(serde_json::json!({ "id": id, "type": "movie", "name": id }))
+                        .unwrap()
+                })
+                .collect(),
+        };
+        let mut shelves = vec![shelf("A", &["x", "y"]), shelf("B", &["y", "z"]), shelf("C", &["w"])];
+        drop_repeats(&mut shelves, &HashSet::from(["w".to_string()]));
+        let left: Vec<(&str, Vec<&str>)> = shelves
+            .iter()
+            .map(|s| (s.title.as_str(), s.items.iter().map(|i| i.id.as_str()).collect()))
+            .collect();
+        assert_eq!(left, [("A", vec!["x", "y"]), ("B", vec!["z"])]);
+    }
+
+    #[test]
+    fn untranslated_genre_keeps_its_name() {
+        assert_eq!(genre_label("Game-Show"), "Game-Show");
+        assert_eq!(genre_label("Sci-Fi"), "ficção científica");
     }
 }

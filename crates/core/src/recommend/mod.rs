@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const SHELF_SIZE: usize = 20;
+pub(crate) const SHELF_SIZE: usize = 30;
 
 /// A title the user played, kept so it can be resumed and used as a recommendation seed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
