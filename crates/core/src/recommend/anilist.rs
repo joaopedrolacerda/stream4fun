@@ -1,4 +1,4 @@
-use super::{RecommendationSource, Seed, SHELF_SIZE};
+use super::{civil_date, now_unix, RecommendationSource, Seed, SHELF_SIZE};
 use crate::addon::CatalogItem;
 use crate::error::CoreResult;
 use async_trait::async_trait;
@@ -191,9 +191,12 @@ struct MediaPage {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PopularData {
     trending: MediaPage,
-    airing: MediaPage,
+    season: MediaPage,
+    season_best: MediaPage,
+    coming: MediaPage,
     best: MediaPage,
 }
 
@@ -243,6 +246,55 @@ impl Media {
     }
 }
 
+/// An AniList season: winter (Jan–Mar), spring, summer, fall (Oct–Dec).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AnimeSeason {
+    code: &'static str,
+    year: i32,
+}
+
+/// `(AniList code, Portuguese name, preposition for "Chegando …")`, in calendar order.
+const SEASONS: [(&str, &str, &str); 4] = [
+    ("WINTER", "inverno", "no"),
+    ("SPRING", "primavera", "na"),
+    ("SUMMER", "verão", "no"),
+    ("FALL", "outono", "no"),
+];
+
+impl AnimeSeason {
+    fn at(year: i32, month: u32) -> Self {
+        let index = (month.clamp(1, 12) as usize - 1) / 3;
+        Self { code: SEASONS[index].0, year }
+    }
+
+    fn today() -> Self {
+        let (year, month, _) = civil_date(now_unix());
+        Self::at(year, month)
+    }
+
+    fn index(self) -> usize {
+        SEASONS.iter().position(|(code, _, _)| *code == self.code).unwrap_or(0)
+    }
+
+    fn next(self) -> Self {
+        let index = self.index();
+        if index == SEASONS.len() - 1 {
+            Self { code: SEASONS[0].0, year: self.year + 1 }
+        } else {
+            Self { code: SEASONS[index + 1].0, year: self.year }
+        }
+    }
+
+    fn current_heading(self) -> String {
+        format!("Temporada de {} {}", SEASONS[self.index()].1, self.year)
+    }
+
+    fn coming_heading(self) -> String {
+        let (_, name, preposition) = SEASONS[self.index()];
+        format!("Chegando {preposition} {name} {}", self.year)
+    }
+}
+
 fn into_items(media: impl IntoIterator<Item = Media>) -> Vec<CatalogItem> {
     media.into_iter().filter_map(Media::into_item).take(SHELF_SIZE).collect()
 }
@@ -280,16 +332,25 @@ impl RecommendationSource for AniListSource {
                    media(type: ANIME, isAdult: false, {arguments}) {{ {MEDIA_FIELDS} }} }}"
             )
         };
+        let season = AnimeSeason::today();
+        let coming = season.next();
+        let in_season = |s: AnimeSeason, sort: &str| {
+            format!("season: {}, seasonYear: {}, sort: {sort}", s.code, s.year)
+        };
         let query = format!(
-            "{{ {} {} {} }}",
+            "{{ {} {} {} {} {} }}",
             list("trending", "sort: TRENDING_DESC"),
-            list("airing", "status: RELEASING, sort: POPULARITY_DESC"),
+            list("season", &in_season(season, "POPULARITY_DESC")),
+            list("seasonBest", &in_season(season, "SCORE_DESC")),
+            list("coming", &in_season(coming, "POPULARITY_DESC")),
             list("best", "sort: SCORE_DESC"),
         );
         let data: PopularData = self.query(query, json!({})).await?;
         Ok(vec![
+            (season.current_heading(), into_items(data.season.media)),
+            ("Melhores da temporada".into(), into_items(data.season_best.media)),
+            (coming.coming_heading(), into_items(data.coming.media)),
             ("Animes em alta".into(), into_items(data.trending.media)),
-            ("Animes no ar agora".into(), into_items(data.airing.media)),
             ("Animes mais bem avaliados".into(), into_items(data.best.media)),
         ])
     }
@@ -307,6 +368,19 @@ mod tests {
                        "title": { "romaji": format!("Anime {id}"), "english": null } }
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn names_the_current_and_next_anime_season() {
+        let fall = AnimeSeason::at(2026, 12);
+        assert_eq!((fall.code, fall.year), ("FALL", 2026));
+        assert_eq!(fall.current_heading(), "Temporada de outono 2026");
+        let winter = fall.next();
+        assert_eq!((winter.code, winter.year), ("WINTER", 2027));
+        assert_eq!(winter.coming_heading(), "Chegando no inverno 2027");
+        assert_eq!(AnimeSeason::at(2027, 4).coming_heading(), "Chegando na primavera 2027");
+        assert_eq!(AnimeSeason::at(2027, 3).next().code, "SPRING");
+        assert_eq!(AnimeSeason::at(2027, 9).code, "SUMMER");
     }
 
     #[test]

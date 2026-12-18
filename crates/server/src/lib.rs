@@ -34,7 +34,7 @@ use stream4fun_core::{
     download::{DownloadEngine, DownloadManager, DownloadSource, ExternalRpcEngine, HttpDownloadEngine},
     error::{CoreError, CoreResult},
     monitor::{DirectHttpPreferredFilter, MonitorService, QualityPreferenceFilter, StreamFilter, WatchlistEntry},
-    recommend::{AniListSource, AnimeListAccount, ImdbSource, RecommendationService},
+    recommend::{AniListSource, AnimeListAccount, ImdbSource, RecommendationService, TvMazeSource},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -86,6 +86,7 @@ impl AppState {
 
         let cinemeta_base = DEFAULT_CINEMETA_URL.trim_end_matches("/manifest.json");
         let recommendations = Arc::new(RecommendationService::new(vec![
+            Arc::new(TvMazeSource::new(media_http.clone())),
             Arc::new(AniListSource::new(media_http.clone())),
             Arc::new(ImdbSource::new(addon_client.clone(), cinemeta_base)),
         ]));

@@ -1,4 +1,4 @@
-use super::{RecommendationSource, Seed, SHELF_SIZE};
+use super::{civil_date, now_unix, RecommendationSource, Seed, SHELF_SIZE};
 use crate::addon::{AddonClient, CatalogItem};
 use crate::error::CoreResult;
 use async_trait::async_trait;
@@ -64,24 +64,8 @@ fn recent_releases(items: Vec<CatalogItem>, years: &[i32]) -> Vec<CatalogItem> {
     recent.into_iter().map(|(_, item)| item).take(SHELF_SIZE).collect()
 }
 
-/// Gregorian year of a Unix time, in UTC (days-to-civil algorithm by Howard Hinnant).
-fn year_of(unix_seconds: u64) -> i32 {
-    let days = (unix_seconds / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let year = year_of_era + era * 400 + i64::from(month_index >= 10);
-    year as i32
-}
-
 fn current_year() -> i32 {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    year_of(seconds)
+    civil_date(now_unix()).0
 }
 
 /// Titles sharing more genres come first; ties keep the order of popularity.
@@ -161,13 +145,6 @@ mod tests {
         );
         let names: Vec<_> = ranked.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, ["two", "one", "none"]);
-    }
-
-    #[test]
-    fn year_of_converts_unix_time() {
-        assert_eq!(year_of(0), 1970);
-        assert_eq!(year_of(1_798_761_599), 2026);
-        assert_eq!(year_of(1_798_761_600), 2027);
     }
 
     #[test]

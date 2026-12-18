@@ -3,10 +3,12 @@
 mod account;
 mod anilist;
 mod imdb;
+mod tvmaze;
 
 pub use account::AnimeListAccount;
 pub use anilist::{AniListSource, AnimeList, FavoriteAnime};
 pub use imdb::ImdbSource;
+pub use tvmaze::TvMazeSource;
 
 use crate::addon::CatalogItem;
 use crate::error::CoreResult;
@@ -21,6 +23,35 @@ use tokio::sync::Mutex;
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const SHELF_SIZE: usize = 30;
+
+pub(crate) const SECONDS_PER_DAY: u64 = 86_400;
+
+pub(crate) fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// `(year, month, day)` of a Unix time in UTC (days-to-civil algorithm by Howard Hinnant).
+pub(crate) fn civil_date(unix_seconds: u64) -> (i32, u32, u32) {
+    let days = (unix_seconds / SECONDS_PER_DAY) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year as i32, month as u32, day as u32)
+}
+
+/// "YYYY-MM-DD" in UTC.
+pub(crate) fn iso_date(unix_seconds: u64) -> String {
+    let (year, month, day) = civil_date(unix_seconds);
+    format!("{year:04}-{month:02}-{day:02}")
+}
 
 /// A title the user played, kept so it can be resumed and used as a recommendation seed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +233,16 @@ mod tests {
         async fn popular(&self) -> CoreResult<Vec<(String, Vec<CatalogItem>)>> {
             Ok(vec![("Popular".into(), vec![item("Hit")])])
         }
+    }
+
+    #[test]
+    fn converts_unix_time_to_calendar_dates() {
+        assert_eq!(civil_date(0), (1970, 1, 1));
+        assert_eq!(civil_date(1_771_891_200), (2026, 2, 24));
+        assert_eq!(civil_date(1_798_761_599), (2026, 12, 31));
+        assert_eq!(civil_date(1_798_761_600), (2027, 1, 1));
+        assert_eq!(civil_date(1_835_395_200), (2028, 2, 29));
+        assert_eq!(iso_date(1_771_891_200), "2026-02-24");
     }
 
     #[test]
