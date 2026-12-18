@@ -49,6 +49,47 @@ Os dados ficam na subpasta `data`. Assim ele atende só o próprio computador e 
 Quando houver versão nova, o app avisa. Para atualizar, feche-o, troque o `.exe` pelo novo na mesma
 pasta e abra de novo; a subpasta `data` continua valendo.
 
+## Android TV
+
+O app roda o motor Rust na TV e mantém o próprio perfil de addons. Você pode buscar títulos,
+abrir catálogos, selecionar episódios e reproduzir fontes de vídeo direto com o controle remoto.
+O app abre na mesma biblioteca visual do PC. Pressione **Voltar** na tela inicial para acessar
+os catálogos em lista e o player nativo. Para levar seus addons,
+exporte um backup no PC e importe em **Addons → Importar arquivo** na TV.
+
+Para instalar pela rede, habilite a depuração sem fio, faça o pareamento e use
+`adb install -r caminho/do/stream4fun-tv.apk`. [Conectar por ADB](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)
+
+### Usar um servidor separado
+
+Em **Outro servidor**, a TV também aceita um Stream4Fun já em execução na mesma rede. No Docker,
+use o endereço que abre em outro dispositivo da casa. Se usar o executável no Windows, feche a
+instância anterior e execute na pasta do executável, no PowerShell.
+
+   ```powershell
+   $env:STREAM4FUN_ADDR = '0.0.0.0:8765'
+   $stream4funSecret = Read-Host 'Crie uma senha com pelo menos 8 caracteres' -AsSecureString
+   $env:STREAM4FUN_PASSWORD = [pscredential]::new('stream4fun', $stream4funSecret).GetNetworkCredential().Password
+   .\stream4fun-server.exe
+   ```
+
+Se o Windows perguntar, permita o acesso na rede privada. Digite na TV o IPv4 do PC
+(consulte `ipconfig`) seguido de `:8765` e a senha que você escolheu.
+
+### Compilar no Windows
+
+Use JDK 17, Android SDK 35, NDK 28.1.13356709, Gradle 8.11.1 e uma instalação Rust com o compilador
+do Windows no PATH. Com `ANDROID_HOME` apontando para o SDK, rode na raiz do projeto.
+
+```powershell
+rustup target add armv7-linux-androideabi aarch64-linux-android
+.\android-tv\build-engine.ps1
+gradle -p android-tv :app:assembleDebug
+```
+
+Use `-Abi armeabi-v7a` ou `-Abi arm64-v8a` no script para compilar só uma arquitetura.
+O APK de teste fica em `android-tv/app/build/outputs/apk/debug/app-debug.apk`.
+
 ## Configuração
 
 | Variável | Padrão | Para que serve |

@@ -1034,8 +1034,14 @@ async fn proxy_stream(
     }
 
     let upstream = req.send().await.map_err(CoreError::Http)?;
-    let status = StatusCode::from_u16(upstream.status().as_u16())
-        .unwrap_or(StatusCode::OK);
+    // Upstream auth failures must not look like an expired Stream4Fun session (401).
+    let status = match StatusCode::from_u16(upstream.status().as_u16()) {
+        Ok(StatusCode::UNAUTHORIZED | StatusCode::PROXY_AUTHENTICATION_REQUIRED) => {
+            StatusCode::BAD_GATEWAY
+        }
+        Ok(code) => code,
+        Err(_) => StatusCode::OK,
+    };
     let mut builder = Response::builder().status(status);
 
     let upstream_ct = upstream

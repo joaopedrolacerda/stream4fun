@@ -70,6 +70,7 @@
       display: grid; gap: 16px;
       grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
     }
+    .poster-grid > small, .poster-grid > .empty { grid-column: 1 / -1; }
     @media (max-width: 520px) { .poster-grid { grid-template-columns: 1fr 1fr; gap: 12px; } }
     .movie-card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
@@ -93,6 +94,30 @@
     a.button.primary { background: var(--accent-soft-hover); border-color: var(--accent-line); }
     a.button:hover { border-color: var(--accent); }
     a.version { text-decoration: none; color: var(--accent-hover); }
+    .home-hero {
+      position: relative; min-height: 46vh; margin: -4px 0 26px; border-radius: 16px; overflow: hidden;
+      display: flex; align-items: flex-end; background: var(--surface);
+    }
+    .home-hero[hidden] { display: none; }
+    .home-hero-art { position: absolute; inset: 0; background-size: cover; background-position: center 25%; }
+    .home-hero-art::after {
+      content: ''; position: absolute; inset: 0;
+      background: linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 38%, transparent 75%),
+        linear-gradient(0deg, var(--bg) 0%, transparent 45%);
+    }
+    .home-hero-body { position: relative; max-width: min(560px, 60%); padding: 32px; }
+    .home-hero-body h1 { margin: 0 0 8px; font-size: clamp(1.6rem, 3.2vw, 2.6rem); line-height: 1.1; }
+    .home-hero-info { color: var(--muted-strong); font-size: 0.9rem; margin-bottom: 10px; }
+    .home-hero-body p {
+      margin: 0 0 18px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3; overflow: hidden;
+    }
+    .home-hero-body p:empty { display: none; }
+    .home-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .home-hero-actions button { padding: 11px 20px; font-size: 1rem; }
+    @media (max-width: 720px) { .home-hero-body { max-width: none; padding: 20px; } }
+    .home-foot { margin-top: 12px; }
+    .movie-card .poster-box { position: relative; }
     .shelf { margin-bottom: 28px; }
     .shelf-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
     .shelf-head h2 { margin: 0; font-size: 1.1rem; }
@@ -205,7 +230,7 @@
     dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
     .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
     .player-screen {
-      position: fixed; inset: 0; width: 100vw; height: 100vh; background: #000;
+      position: fixed; inset: 0; background: #000;
       z-index: 1000; display: none; flex-direction: column;
     }
     .player-screen.active { display: flex; }
@@ -230,7 +255,7 @@
     /* Sem position: o painel de streams se ancora no .player-stage e não rola junto com os episódios. */
     .player-lobby { z-index: 3; align-self: stretch; flex: 1; min-width: 0; overflow-y: auto; padding: 0 40px 40px; }
     .detail-hero {
-      min-height: 52vh; padding-top: 80px; max-width: 720px;
+      min-height: max(52vh, 240px); padding-top: 80px; max-width: 720px;
       display: flex; flex-direction: column; justify-content: flex-end;
     }
     .detail-hero h1 { margin: 0 0 6px; font-size: clamp(1.8rem, 4vw, 3rem); line-height: 1.1; text-wrap: balance; text-shadow: 0 2px 16px rgba(0,0,0,0.6); }
@@ -268,7 +293,7 @@
     .player-action:hover, .player-action[aria-expanded="true"] { background: var(--accent-soft-hover); }
     .player-action:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
     .player-settings {
-      position: absolute; top: 72px; right: 24px; z-index: 7; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 170px); overflow-y: auto;
+      position: absolute; top: 72px; right: 24px; z-index: 7; width: min(340px, calc(100vw - 32px)); max-height: calc(100% - 170px); overflow-y: auto;
       padding: 16px; border-radius: 14px; border: 1px solid var(--border);
       background: color-mix(in srgb, var(--base-surface) 78%, transparent); backdrop-filter: blur(20px);
     }
@@ -453,10 +478,10 @@
   <header>
     <div class="brand">Stream4Fun <span class="version">v{{version}}</span></div>
     <nav class="tabs">
-      <button class="active" data-tab="movies" onclick="switchTab('movies')">Filmes &amp; Busca</button>
-      <button data-tab="recommendations" onclick="switchTab('recommendations')">Para você</button>
-      <button data-tab="addons" onclick="switchTab('addons')">Addons</button>
+      <button class="active" data-tab="recommendations" onclick="switchTab('recommendations')">Início</button>
+      <button data-tab="movies" onclick="switchTab('movies')">Buscar</button>
       <button data-tab="downloads" onclick="switchTab('downloads')">Minha lista</button>
+      <button data-tab="addons" onclick="switchTab('addons')">Addons</button>
     </nav>
     {{logout}}
     <div class="theme-menu">
@@ -476,8 +501,8 @@
 
   <main>
     <div id="updateNotice" class="update-notice" role="status" hidden></div>
-    <!-- ABA 1: FILMES E BUSCA -->
-    <section id="tab-movies" class="tab-panel active">
+    <!-- ABA: BUSCAR -->
+    <section id="tab-movies" class="tab-panel">
       <div class="toolbar">
         <input id="searchInput" placeholder="Buscar filme, série ou anime nos addons..." style="flex:1; min-width:220px;" onkeydown="if(event.key==='Enter') searchMovies()" />
         <select id="typeFilter">
@@ -495,8 +520,22 @@
       <div id="moviesGrid" class="poster-grid" style="margin-top:14px;"></div>
     </section>
 
-    <!-- ABA: RECOMENDAÇÕES -->
-    <section id="tab-recommendations" class="tab-panel">
+    <!-- ABA: INÍCIO (recomendações) -->
+    <section id="tab-recommendations" class="tab-panel active">
+      <section id="homeHero" class="home-hero" hidden>
+        <div class="home-hero-art"></div>
+        <div class="home-hero-body">
+          <h1 id="homeHeroTitle"></h1>
+          <div id="homeHeroInfo" class="home-hero-info"></div>
+          <p id="homeHeroDesc"></p>
+          <div class="home-hero-actions">
+            <button id="homeHeroWatch" class="primary" onclick="openHeroTitle()">▶ Assistir</button>
+            <button id="homeHeroSave" class="ghost" onclick="toggleHeroSaved()">+ Minha lista</button>
+          </div>
+        </div>
+      </section>
+      <div id="recommendationShelves"></div>
+      <div class="home-foot">
       <div class="card">
         <form id="anilistForm" class="toolbar" style="margin:0;" onsubmit="event.preventDefault(); connectAniList()">
           <label for="anilistUser" style="flex:1 1 220px;"><strong>Usar minha lista do AniList</strong><br /><small>Só o nome de usuário, sem senha. O perfil precisa ser público.</small></label>
@@ -513,7 +552,7 @@
         <small id="recommendationsHint"></small>
         <button id="clearHistoryBtn" class="ghost" onclick="clearHistory()" hidden>Limpar histórico</button>
       </div>
-      <div id="recommendationShelves"></div>
+      </div>
     </section>
 
     <!-- ABA 2: ADDONS -->
@@ -787,6 +826,7 @@
       });
       document.getElementById('detailSaveBtn').textContent =
         openedTitle && savedEntry(openedTitle.media_id) ? '✓ Na minha lista' : '+ Minha lista';
+      paintHeroSave();
     }
 
     function toggleSavedCard(event, button) {
@@ -891,7 +931,7 @@
       return new Date(value).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
     }
 
-    function movieCardHtml(item, footer = '') {
+    function movieCardHtml(item, footer = '', posterExtra = '') {
       const name = escapeHtml(item.name);
       const poster = item.poster
         ? `<img src="${escapeHtml(item.poster)}" alt="${name}" loading="lazy" />`
@@ -901,7 +941,7 @@
       return `
         <article class="movie-card" data-item="${escapeHtml(JSON.stringify(item))}" onclick="openDetail(JSON.parse(this.dataset.item))">
           <button class="save-btn" aria-pressed="${saved}" aria-label="${saveLabel}: ${name}" title="${saveLabel}" onclick="toggleSavedCard(event, this)">${SAVE_ICONS}</button>
-          <div class="poster-box">${poster}</div>
+          <div class="poster-box">${poster}${posterExtra}</div>
           <div class="movie-info">
             <div class="movie-title">${name}</div>
             <div class="badge">${escapeHtml([item.type || item.media_type, item.last_episode].filter(Boolean).join(' • '))}</div>
@@ -945,7 +985,10 @@
       const container = document.getElementById('recommendationShelves');
       const hint = document.getElementById('recommendationsHint');
       if (!container.querySelector('.shelf')) container.innerHTML = '<small>Buscando recomendações...</small>';
-      const data = await fetch('/api/recommendations').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      const [data] = await Promise.all([
+        fetch('/api/recommendations').then(r => (r.ok ? r.json() : null)).catch(() => null),
+        refreshProgress(),
+      ]);
       if (!data) {
         container.innerHTML = '<div class="empty">Não foi possível carregar as recomendações agora.</div>';
         return;
@@ -959,15 +1002,86 @@
         ? `Com base ${basedOn.join(' e ')}.`
         : 'Assista a algo ou conecte seu AniList para receber sugestões parecidas com o seu gosto.';
       document.getElementById('clearHistoryBtn').hidden = !data.has_history;
+      renderHero(heroOf(data.shelves));
       container.innerHTML = data.shelves.map(shelfHtml).join('')
         || '<div class="empty">Nenhuma recomendação agora. Confira se Cinemeta e Anime Kitsu estão ativados em Addons.</div>';
     }
 
+    const CONTINUE_SHELF = 'Continue assistindo';
+
     function shelfHtml(shelf) {
+      const isContinue = shelf.title === CONTINUE_SHELF;
+      const cards = shelf.items.map(item => movieCardHtml(item, '', isContinue ? titleProgressHtml(item) : ''));
       return `<section class="shelf">
         <div class="shelf-head"><h2>${escapeHtml(shelf.title)}</h2>${shelf.source ? `<small>${escapeHtml(shelf.source)}</small>` : ''}</div>
-        <div class="shelf-row">${shelf.items.map(item => movieCardHtml(item)).join('')}</div>
+        <div class="shelf-row">${cards.join('')}</div>
       </section>`;
+    }
+
+    // Filme: o ponto salvo dele. Série: o episódio visto por último (ids "tt123:1:2").
+    function titleProgress(mediaId) {
+      let latest = watchProgress.get(mediaId) || null;
+      for (const [id, progress] of watchProgress) {
+        if (id.startsWith(mediaId + ':')) latest = progress;
+      }
+      return latest;
+    }
+
+    function titleProgressHtml(item) {
+      const progress = titleProgress(item.id);
+      if (!progress || progress.finished || !progress.duration) return '';
+      return `<span class="watch-bar"><i style="width:${Math.round(100 * progress.position / progress.duration)}%"></i></span>`;
+    }
+
+    // O destaque vem do que mais combina com você; sem isso, da primeira sugestão.
+    function heroOf(shelves) {
+      const suggestions = shelves.filter(shelf => shelf.title !== CONTINUE_SHELF && shelf.items.length);
+      const personal = suggestions.find(shelf => shelf.title.startsWith('Porque você'));
+      return (personal || suggestions[0])?.items[0] || null;
+    }
+
+    let heroItem = null;
+
+    function renderHero(item) {
+      heroItem = item;
+      const hero = document.getElementById('homeHero');
+      hero.hidden = !item;
+      if (!item) return;
+      const art = item.background || item.poster;
+      hero.querySelector('.home-hero-art').style.backgroundImage = art ? `url("${new URL(art, location.href).href}")` : '';
+      document.getElementById('homeHeroTitle').textContent = item.name;
+      const genres = Array.isArray(item.genres) ? item.genres.slice(0, 3).join(', ') : '';
+      const type = MEDIA_TYPE_LABELS[item.type || item.media_type] || '';
+      document.getElementById('homeHeroInfo').textContent = [type, item.releaseInfo, genres].filter(Boolean).join(' · ');
+      document.getElementById('homeHeroDesc').textContent = item.description || '';
+      paintHeroSave();
+      if (!item.description) completeHero(item);
+    }
+
+    // Sugestões do AniList chegam sem descrição: os detalhes vêm do addon que abre o título.
+    async function completeHero(item) {
+      const meta = await fetchMeta(item, item.type || item.media_type);
+      if (heroItem !== item || !meta.description) return;
+      renderHero({ ...item, ...meta, id: item.id, addon_id: item.addon_id, background: item.background || meta.background });
+    }
+
+    function paintHeroSave() {
+      if (!heroItem) return;
+      document.getElementById('homeHeroSave').textContent = savedEntry(heroItem.id) ? '✓ Na minha lista' : '+ Minha lista';
+    }
+
+    function openHeroTitle() {
+      if (heroItem) openDetail(heroItem);
+    }
+
+    async function toggleHeroSaved() {
+      if (!heroItem) return;
+      const item = heroItem;
+      await toggleSaved({
+        media_id: item.id, media_type: item.type || item.media_type, name: item.name,
+        addon_id: item.addon_id || null, poster: item.poster || null, background: item.background || null,
+      });
+      refreshSaveButtons();
     }
 
     function renderAniListAccount({ anilist_user: user, anilist_unavailable: unavailable }) {
@@ -2515,6 +2629,7 @@
 
     refreshLists();
     refreshAddons();
+    loadRecommendations();
     loadCatalogs();
     checkForUpdate();
   </script>

@@ -236,6 +236,10 @@ async fn spawn_mock_addon() -> String {
         .route(
             "/video/sample.mp4",
             get(move || async move { video_bytes }),
+        )
+        .route(
+            "/video/unauthorized.mp4",
+            get(|| async { axum::http::StatusCode::UNAUTHORIZED }),
         );
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -585,6 +589,14 @@ async fn e2e_addon_monitor_download_range_and_dlna_cast() {
     let proxied_bytes = proxy_resp.bytes().await.unwrap();
     assert!(proxied_bytes.starts_with(b"FAKE_MP4_HEADER"));
 
+    let upstream_unauth = client
+        .get(format!("{api_url}/api/proxy-stream"))
+        .query(&[("url", stream_url.replace("/video/sample.mp4", "/video/unauthorized.mp4"))])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upstream_unauth.status(), reqwest::StatusCode::BAD_GATEWAY);
+
     let sub_vtt = client
         .get(format!("{api_url}/api/proxy-subtitle"))
         .query(&[("url", format!("{addon_url}/sub.srt"))])
@@ -861,6 +873,7 @@ async fn e2e_recommends_from_watch_history() {
 
     let after = recommendations().await;
     assert_eq!(after["has_history"], true);
+    assert_eq!(after["shelves"][0]["title"], "Continue assistindo");
     assert_eq!(after["shelves"][0]["items"][0]["id"], "tt777");
     assert_eq!(after["shelves"][0]["items"][0]["last_episode"], "T1:E1");
 

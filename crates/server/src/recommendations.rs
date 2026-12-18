@@ -320,7 +320,7 @@ fn history_shelf(history: Vec<HistoryEntry>, addons: &[InstalledAddon]) -> Opena
             })
         })
         .collect();
-    OpenableShelf { title: "Assistidos recentemente".into(), source: String::new(), items }
+    OpenableShelf { title: "Continue assistindo".into(), source: String::new(), items }
 }
 
 /// Titles no installed addon can open are left out instead of leading to an empty page.

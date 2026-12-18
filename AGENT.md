@@ -28,7 +28,7 @@ Aplicativo leve de mídia rodando no PC (**Rust**) com interface desktop/web de 
 
 - **Core centralizado em Rust (`axum` + `tokio` + `sqlite`):**
   - Toda a lógica de negócio (addons, monitoramento, fila de downloads, servidor de mídia local e DLNA) deve residir no Core em Rust.
-  - A interface Desktop/Web e o app de Android TV são **clientes leves** que apenas consomem a API local do Core.
+  - As interfaces Desktop/Web e Android TV consomem a mesma API do Core. A TV também pode hospedar o mesmo servidor Rust dentro do próprio processo.
 - **Baixo consumo de RAM e CPU:**
   - Não usar Electron ou embutir Chromium completo. Utilizar Tauri v2 (WebView nativa do sistema).
   - Usar I/O assíncrono e streaming em chunks; **nunca** carregar arquivos de vídeo inteiros em memória.
@@ -78,8 +78,8 @@ Aplicativo leve de mídia rodando no PC (**Rust**) com interface desktop/web de 
   - O servidor HTTP local do Core deve suportar `Range` requests (`206 Partial Content`) e cabeçalhos `Content-Type` / DLNA corretos para compatibilidade com Smart TVs (LG, Samsung, etc.).
 - **App Android TV:**
   - Desenvolvido em **Kotlin + Jetpack Compose for TV + Media3 (ExoPlayer)**.
-  - Conecta-se ao Core na rede local via HTTP/WebSocket.
-  - Não deve duplicar lógica de addons, monitoramento ou engine de torrent dentro da TV; a TV apenas navega, reproduz e envia comandos ao Core.
+  - Usa o mesmo Core Rust em loopback por padrão, com um banco SQLite no armazenamento privado do app e autenticação interna por sessão. Pode acessar um Core externo pela rede local.
+  - A interface da TV reutiliza os endpoints HTTP do servidor para addons, monitoramento e reprodução.
 
 ---
 

@@ -1,0 +1,16 @@
+[package]
+name = "stream4fun-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+anyhow = "1"
+axum = "0.7"
+jni = "0.21"
+stream4fun-core = { path = "../core" }
+stream4fun-server = { path = "../server" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
