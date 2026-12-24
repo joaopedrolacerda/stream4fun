@@ -242,6 +242,7 @@ impl Media {
             description: None,
             genres: serde_json::Value::Null,
             release_info: None,
+            released: serde_json::Value::Null,
         })
     }
 }

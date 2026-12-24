@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use stream4fun_core::{
-    addon::{CatalogItem, InstalledAddon},
+    addon::{genre::genre_label, CatalogItem, InstalledAddon},
     error::CoreError,
     monitor::WatchlistEntry,
     recommend::{AnimeList, FavoriteAnime, HistoryEntry, Seed, Shelf, WatchProgress},
@@ -268,33 +268,6 @@ fn genre_seeds(history: &[HistoryEntry]) -> Vec<Seed> {
         .collect()
 }
 
-/// Cinemeta's genres in Portuguese; any other genre is shown as the addon wrote it.
-fn genre_label(genre: &str) -> String {
-    let label = match genre {
-        "Action" => "ação",
-        "Adventure" => "aventura",
-        "Animation" => "animação",
-        "Biography" => "biografia",
-        "Comedy" => "comédia",
-        "Crime" => "crime",
-        "Documentary" => "documentário",
-        "Drama" => "drama",
-        "Family" => "família",
-        "Fantasy" => "fantasia",
-        "History" => "história",
-        "Horror" => "terror",
-        "Mystery" => "mistério",
-        "Romance" => "romance",
-        "Sci-Fi" => "ficção científica",
-        "Sport" => "esporte",
-        "Thriller" => "suspense",
-        "War" => "guerra",
-        "Western" => "faroeste",
-        other => other,
-    };
-    label.to_string()
-}
-
 fn is_anime_id(id: &str) -> bool {
     ANIME_ID_PREFIXES.iter().any(|prefix| id.starts_with(prefix))
 }
@@ -316,6 +289,7 @@ fn history_shelf(history: Vec<HistoryEntry>, addons: &[InstalledAddon]) -> Opena
                     description: None,
                     genres: serde_json::Value::Null,
                     release_info: None,
+                    released: serde_json::Value::Null,
                 },
             })
         })

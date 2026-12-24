@@ -1,13 +1,8 @@
 use reqwest::Url;
 use stream4fun_core::addon::encode_uri_component;
+pub use stream4fun_core::download::hls::is_playlist;
 
 const URI_ATTRIBUTE: &str = "URI=\"";
-
-/// Whether a response is an HLS playlist rather than media bytes.
-pub fn is_playlist(url: &Url, content_type: Option<&str>) -> bool {
-    content_type.is_some_and(|ct| ct.to_ascii_lowercase().contains("mpegurl"))
-        || url.path().to_ascii_lowercase().ends_with(".m3u8")
-}
 
 /// Points every address in the playlist (variants, segments, keys, init sections) back to
 /// the local proxy. Relative addresses would otherwise resolve against our own server.
@@ -60,14 +55,6 @@ mod tests {
 
     fn base() -> Url {
         Url::parse("https://cdn.example.com/show/ep1/index.m3u8?token=a").unwrap()
-    }
-
-    #[test]
-    fn detects_playlists_by_type_or_extension() {
-        let no_extension = Url::parse("https://example.com/play/1").unwrap();
-        assert!(is_playlist(&base(), None));
-        assert!(is_playlist(&no_extension, Some("application/vnd.apple.mpegURL")));
-        assert!(!is_playlist(&no_extension, Some("video/mp4")));
     }
 
     #[test]

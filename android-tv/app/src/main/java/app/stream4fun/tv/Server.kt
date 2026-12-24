@@ -3,6 +3,8 @@ package app.stream4fun.tv
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import java.io.IOException
+import java.text.Collator
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,6 +18,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Catalog(val addon: String, val type: String, val id: String, val label: String)
+internal data class Genre(val id: String, val label: String)
+internal data class DownloadMediaTarget(val uri: String, val isHls: Boolean)
 internal data class Title(
     val addon: String,
     val type: String,
@@ -68,8 +72,21 @@ internal class Server(val address: HttpUrl, @Volatile var session: String? = nul
         JSONObject(get(url("api", "addons", catalog.addon, "catalog", catalog.type, catalog.id)))
             .getJSONArray("metas").mapObjects { it.toTitle(catalog.addon) }
 
-    suspend fun search(query: String): List<Title> {
-        val endpoint = url("api", "search").newBuilder().addQueryParameter("q", query).build()
+    suspend fun genres(): List<Genre> {
+        val items = try {
+            JSONArray(get(url("api", "genres"))).mapObjects {
+                Genre(it.getString("id"), it.getString("label"))
+            }
+        } catch (cause: SessionExpired) {
+            throw cause
+        } catch (_: IOException) {
+            return emptyList()
+        }
+        return sortGenresPtBr(items)
+    }
+
+    suspend fun search(query: String = "", mediaType: String = "", genre: String = ""): List<Title> {
+        val endpoint = searchUrl(address, query, mediaType, genre)
         return JSONObject(get(endpoint)).getJSONArray("items").mapObjects {
             it.toTitle(it.getString("addon_id"))
         }
@@ -110,6 +127,36 @@ internal class Server(val address: HttpUrl, @Volatile var session: String? = nul
             source.url,
             title,
         )
+
+    suspend fun resolveDownloadTarget(endpoint: HttpUrl): DownloadMediaTarget = withContext(Dispatchers.IO) {
+        val playlistEndpoint = endpoint.newBuilder().addPathSegment("index.m3u8").build()
+        val probeClient = http.newBuilder()
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .build()
+        try {
+            probeClient.newCall(Request.Builder().url(playlistEndpoint).head().build()).execute().use { response ->
+                if (response.code == 401) throw SessionExpired()
+                if (response.isSuccessful) {
+                    return@withContext DownloadMediaTarget(playlistEndpoint.toString(), isHls = true)
+                }
+            }
+        } catch (cause: SessionExpired) {
+            throw cause
+        } catch (_: IOException) {
+            // Fall back to direct file playback when playlist probing fails.
+        }
+        DownloadMediaTarget(endpoint.toString(), isHls = false)
+    }
+
+    suspend fun mediaFromDownload(endpoint: HttpUrl, title: String): MediaItem {
+        val target = resolveDownloadTarget(endpoint)
+        return MediaItem.Builder()
+            .setUri(target.uri)
+            .setMediaId(title)
+            .setMimeType(if (target.isHls) MimeTypes.APPLICATION_M3U8 else null)
+            .build()
+    }
 
     suspend fun mediaFromProxy(endpoint: HttpUrl, rawUrl: String, title: String): MediaItem = withContext(Dispatchers.IO) {
         val looksHls = rawUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
@@ -158,6 +205,29 @@ internal class Server(val address: HttpUrl, @Volatile var session: String? = nul
         address.newBuilder().apply { segments.forEach { addPathSegment(it) } }.build()
 
     companion object {
+        internal fun sortGenresPtBr(genres: List<Genre>): List<Genre> {
+            val collator = Collator.getInstance(Locale("pt", "BR"))
+            return genres.sortedWith { a, b -> collator.compare(a.label, b.label) }
+        }
+
+        internal fun searchUrl(
+            base: HttpUrl,
+            query: String = "",
+            mediaType: String = "",
+            genre: String = "",
+        ): HttpUrl = base.newBuilder()
+            .addPathSegment("api")
+            .addPathSegment("search")
+            .apply {
+                val trimmedQuery = query.trim()
+                val trimmedType = mediaType.trim()
+                val trimmedGenre = genre.trim()
+                if (trimmedQuery.isNotEmpty()) addQueryParameter("q", trimmedQuery)
+                if (trimmedType.isNotEmpty()) addQueryParameter("type", trimmedType)
+                if (trimmedGenre.isNotEmpty()) addQueryParameter("genre", trimmedGenre)
+            }
+            .build()
+
         fun parseAddress(value: String): HttpUrl? {
             val input = value.trim()
             val address = (if ("://" in input) input else "http://$input").toHttpUrlOrNull()

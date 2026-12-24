@@ -126,6 +126,7 @@ impl Show {
             description: self.summary.as_deref().map(strip_html).filter(|text| !text.is_empty()),
             genres: serde_json::Value::Null,
             release_info: None,
+            released: serde_json::Value::Null,
         }
     }
 }

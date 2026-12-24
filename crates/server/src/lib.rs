@@ -3,6 +3,7 @@ mod config;
 mod guard;
 mod hls;
 mod recommendations;
+mod search;
 mod update;
 
 pub use auth::Access;
@@ -31,7 +32,7 @@ use stream4fun_core::{
         StreamItem, SubtitleItem, VideoEpisode},
     cast::{CastPlayRequest, DlnaTarget, MediaTarget},
     db::Database,
-    download::{DownloadEngine, DownloadManager, DownloadSource, ExternalRpcEngine, HttpDownloadEngine},
+    download::{hls::local_playlist_path, DownloadEngine, DownloadManager, DownloadSource, ExternalRpcEngine, HttpDownloadEngine},
     error::{CoreError, CoreResult},
     monitor::{DirectHttpPreferredFilter, MonitorService, QualityPreferenceFilter, StreamFilter, WatchlistEntry},
     recommend::{AniListSource, AnimeListAccount, ImdbSource, RecommendationService, TvMazeSource},
@@ -58,6 +59,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: Database, downloads_dir: PathBuf) -> anyhow::Result<Self> {
+        db.fail_interrupted_downloads()?;
         let addon_client = AddonClient::new(15)?;
         let engines: Vec<Arc<dyn DownloadEngine>> = vec![
             Arc::new(HttpDownloadEngine::new()?),
@@ -224,7 +226,8 @@ pub fn build_router(state: AppState) -> Router {
             get(browse_streams),
         )
         .route("/api/catalogs", get(list_catalogs))
-        .route("/api/search", get(search_all_addons))
+        .route("/api/search", get(search::search_all_addons))
+        .route("/api/genres", get(search::list_genres))
         .route("/api/streams/:media_type/:id", get(aggregate_streams))
         .route("/api/streams/:media_type/:id/live", get(live_streams))
         .route("/api/subtitles/:media_type/:id", get(aggregate_subtitles))
@@ -250,6 +253,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/downloads", get(list_downloads).post(enqueue_download))
         .route("/api/cast/play", post(cast_play))
         .route("/media/:download_id", get(serve_media))
+        .route("/media/:download_id/index.m3u8", get(serve_media_playlist))
         // The last layer added runs first: other sites are refused before anything else.
         .layer(from_fn_with_state(state.clone(), auth::require_login))
         .layer(from_fn_with_state(state.clone(), guard::only_own_page))
@@ -734,84 +738,6 @@ fn catalog_entries(addon: &InstalledAddon, manifest: &Manifest) -> Vec<CatalogEn
         .collect()
 }
 
-#[derive(Deserialize)]
-struct GlobalSearchParams {
-    q: String,
-    #[serde(rename = "type")]
-    media_type: Option<String>,
-}
-
-#[derive(Serialize)]
-struct SearchResultItem {
-    addon_id: String,
-    id: String,
-    #[serde(rename = "type")]
-    media_type: String,
-    name: String,
-    poster: Option<String>,
-    background: Option<String>,
-    description: Option<String>,
-}
-
-async fn search_all_addons(
-    State(state): State<AppState>,
-    Query(params): Query<GlobalSearchParams>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let query = params.q.trim();
-    if query.is_empty() {
-        return Ok(Json(serde_json::json!({ "items": [] })));
-    }
-
-    let media_type = params.media_type.as_deref().filter(|t| !t.is_empty());
-    let mut items = collect_from_addons(state.enabled_addons()?, |addon| {
-        search_addon(&state, addon, query, media_type)
-    })
-    .await;
-
-    let mut seen = std::collections::HashSet::new();
-    items.retain(|item| seen.insert((item.media_type.clone(), item.id.clone())));
-    Ok(Json(serde_json::json!({ "items": items })))
-}
-
-/// Only catalogs declaring `search` are queried: the others ignore the term and
-/// return their whole unrelated listing.
-async fn search_addon(
-    state: &AppState,
-    addon: InstalledAddon,
-    query: &str,
-    media_type: Option<&str>,
-) -> Vec<SearchResultItem> {
-    let Some(manifest) = state.manifests.get(&addon.manifest_url).await else {
-        return Vec::new();
-    };
-    let searches = manifest
-        .catalogs
-        .iter()
-        .filter(|cat| cat.supports_search())
-        .filter(|cat| media_type.map_or(true, |t| cat.media_type == t))
-        .map(|cat| {
-            state
-                .addon_client
-                .fetch_catalog(&addon.base_url, &cat.media_type, &cat.id, Some(query))
-        });
-
-    join_all(searches)
-        .await
-        .into_iter()
-        .flatten()
-        .flat_map(|resp| resp.metas)
-        .map(|meta| SearchResultItem {
-            addon_id: addon.id.clone(),
-            id: meta.id,
-            media_type: meta.media_type,
-            name: meta.name,
-            poster: meta.poster,
-            background: meta.background,
-            description: meta.description,
-        })
-        .collect()
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AggregatedStreamItem {
@@ -1224,7 +1150,11 @@ async fn run_monitor(
     State(state): State<AppState>,
     Query(params): Query<MonitorRunParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let report = state.monitor.run_once(params.auto_process).await?;
+    // Spawned so that closing the page does not cut the downloads short.
+    let monitor = state.monitor.clone();
+    let report = tokio::spawn(async move { monitor.run_once(params.auto_process).await })
+        .await
+        .map_err(|err| CoreError::Download(err.to_string()))??;
     Ok(Json(serde_json::to_value(report).map_err(CoreError::Serde)?))
 }
 
@@ -1252,11 +1182,9 @@ async fn enqueue_download(
         .downloads
         .enqueue(&req.media_id, &req.title, &req.source)?;
     if req.process_now {
-        let done = state.downloads.process_task(&task.id, req.source).await?;
-        Ok(Json(serde_json::to_value(done).map_err(CoreError::Serde)?))
-    } else {
-        Ok(Json(serde_json::to_value(task).map_err(CoreError::Serde)?))
+        state.downloads.process_in_background(task.id.clone(), req.source);
     }
+    Ok(Json(serde_json::to_value(task).map_err(CoreError::Serde)?))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1289,19 +1217,35 @@ async fn cast_play(
     Ok(Json(serde_json::json!({ "status": "playing" })))
 }
 
+fn downloaded_file(state: &AppState, download_id: &str) -> Result<String, ApiError> {
+    let task = state
+        .db
+        .get_download(download_id)?
+        .ok_or_else(|| ApiError(CoreError::NotFound(format!("download {download_id}"))))?;
+    task.local_path
+        .ok_or_else(|| ApiError(CoreError::NotFound("media file not ready".into())))
+}
+
+/// Playlist of a download saved as MPEG-TS, which browsers do not play directly.
+async fn serve_media_playlist(
+    State(state): State<AppState>,
+    Path(download_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let media = downloaded_file(&state, &download_id)?;
+    let playlist = tokio::fs::read_to_string(local_playlist_path(media.as_ref()))
+        .await
+        .map_err(|_| ApiError(CoreError::NotFound("playlist".into())))?;
+    Ok(([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")], playlist).into_response())
+}
+
 /// Streams local downloaded media with HTTP Range (`206 Partial Content`) support for TVs.
 async fn serve_media(
     State(state): State<AppState>,
     Path(download_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let task = state
-        .db
-        .get_download(&download_id)?
-        .ok_or_else(|| ApiError(CoreError::NotFound(format!("download {download_id}"))))?;
-    let path_str = task
-        .local_path
-        .ok_or_else(|| ApiError(CoreError::NotFound("media file not ready".into())))?;
+    let path_str = downloaded_file(&state, &download_id)?;
+    let content_type = if path_str.ends_with(".ts") { "video/mp2t" } else { "video/mp4" };
 
     let mut file = tokio::fs::File::open(&path_str)
         .await
@@ -1318,7 +1262,7 @@ async fn serve_media(
             let stream = ReaderStream::new(limited);
             return Response::builder()
                 .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, "video/mp4")
+                .header(header::CONTENT_TYPE, content_type)
                 .header(header::ACCEPT_RANGES, "bytes")
                 .header(header::CONTENT_LENGTH, chunk_len.to_string())
                 .header(
@@ -1333,7 +1277,7 @@ async fn serve_media(
     let stream = ReaderStream::new(file);
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "video/mp4")
+        .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, total_len.to_string())
         .body(Body::from_stream(stream))

@@ -1,3 +1,5 @@
+pub mod hls;
+
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use async_trait::async_trait;
@@ -7,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
+
+/// The others wait in the queue, so many downloads do not starve each other or playback.
+const SIMULTANEOUS_DOWNLOADS: usize = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +136,10 @@ impl DownloadEngine for HttpDownloadEngine {
         let dest_path = dest_dir.join(filename);
 
         let response = self.http.get(url).send().await?.error_for_status()?;
+        let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok());
+        if hls::is_playlist(response.url(), content_type) {
+            return hls::download(&self.http, response, &dest_path, task_id, db).await;
+        }
         let total_bytes = response.content_length();
         let mut file = tokio::fs::File::create(&dest_path).await?;
         let mut stream = response.bytes_stream();
@@ -209,6 +219,7 @@ pub struct DownloadManager {
     engines: Vec<Arc<dyn DownloadEngine>>,
     dest_dir: PathBuf,
     db: Database,
+    slots: Arc<Semaphore>,
 }
 
 impl DownloadManager {
@@ -217,6 +228,7 @@ impl DownloadManager {
             engines,
             dest_dir,
             db,
+            slots: Arc::new(Semaphore::new(SIMULTANEOUS_DOWNLOADS)),
         }
     }
 
@@ -249,6 +261,17 @@ impl DownloadManager {
         Ok(task)
     }
 
+    /// Runs the task without tying it to the request that asked for it. The outcome is kept
+    /// in the database.
+    pub fn process_in_background(&self, task_id: String, source: DownloadSource) {
+        let manager = self.clone();
+        tokio::spawn(async move {
+            if let Err(err) = manager.process_task(&task_id, source).await {
+                tracing::warn!(task_id, error = %err, "download failed");
+            }
+        });
+    }
+
     pub async fn process_task(&self, task_id: &str, source: DownloadSource) -> CoreResult<DownloadTask> {
         let task = self
             .db
@@ -261,6 +284,11 @@ impl DownloadManager {
             .find(|e| e.supports(&source))
             .ok_or_else(|| CoreError::Download("no registered engine supports this source".into()))?;
 
+        let _slot = self
+            .slots
+            .acquire()
+            .await
+            .map_err(|_| CoreError::Download("download queue is closed".into()))?;
         self.db
             .update_download_status(task_id, DownloadStatus::Downloading, None, None)?;
 

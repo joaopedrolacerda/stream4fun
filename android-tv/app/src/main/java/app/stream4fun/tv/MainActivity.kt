@@ -85,9 +85,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal enum class MediaTypeFilter(val id: String, val label: String) {
+    ALL("", "Todos"),
+    MOVIE("movie", "Filmes"),
+    SERIES("series", "Séries"),
+    ANIME("anime", "Animes");
+
+    fun next(): MediaTypeFilter = entries[(ordinal + 1) % entries.size]
+}
+
+internal fun searchHeading(query: String, genreLabel: String?, mediaType: MediaTypeFilter): String {
+    val term = query.trim()
+    val parts = listOfNotNull(term.takeIf { it.isNotEmpty() }?.let { "“$it”" }, genreLabel)
+    val base = parts.joinToString(" em ")
+    return when {
+        mediaType != MediaTypeFilter.ALL -> "$base · ${mediaType.label}"
+        genreLabel == null -> "Busca por $base"
+        else -> base
+    }
+}
+
 private sealed interface Screen {
     data object Connect : Screen
-    data class Home(val catalogs: List<Catalog>) : Screen
+    data class Home(val catalogs: List<Catalog>, val genres: List<Genre>) : Screen
+    data class Genres(val genres: List<Genre>) : Screen
     data class Titles(val heading: String, val titles: List<Title>) : Screen
     data class Episodes(val title: Title, val details: Details) : Screen
     data class Sources(val heading: String, val sources: List<Source>) : Screen
@@ -102,6 +123,8 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
     var address by remember { mutableStateOf(preferences.getString("address", defaultServerAddress).orEmpty()) }
     var password by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var mediaType by remember { mutableStateOf(MediaTypeFilter.ALL) }
+    var selectedGenre by remember { mutableStateOf<Genre?>(null) }
     var server by remember { mutableStateOf<Server?>(null) }
     var usingLocalEngine by remember { mutableStateOf(false) }
     var stack by remember { mutableStateOf<List<Screen>>(listOf(Screen.Connect)) }
@@ -113,6 +136,9 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
     fun resetConnection(message: String? = null) {
         preferences.edit().remove("session").apply()
         password = ""
+        query = ""
+        mediaType = MediaTypeFilter.ALL
+        selectedGenre = null
         server = null
         usingLocalEngine = false
         stack = listOf(Screen.Connect)
@@ -157,6 +183,7 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
 
     suspend fun openHome(connection: Server, local: Boolean = false) {
         val catalogs = connection.catalogs()
+        val genres = connection.genres()
         server = connection
         usingLocalEngine = local
         if (!local) {
@@ -165,7 +192,25 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
             address = connection.address.toString()
         }
         password = ""
-        stack = listOf(Screen.Home(catalogs))
+        if (selectedGenre != null && genres.none { it.id == selectedGenre?.id }) {
+            selectedGenre = null
+        }
+        stack = listOf(Screen.Home(catalogs, genres))
+    }
+
+    fun runSearch(
+        connection: Server,
+        genre: Genre? = selectedGenre,
+        type: MediaTypeFilter = mediaType,
+        replaceTop: Boolean = false,
+    ) {
+        val term = query.trim()
+        if (term.isEmpty() && genre == null) return
+        load {
+            val results = connection.search(term, type.id, genre?.id.orEmpty())
+            val next = Screen.Titles(searchHeading(term, genre?.label, type), results)
+            stack = if (replaceTop) stack.dropLast(1) + next else stack + next
+        }
     }
 
     fun connect() {
@@ -199,7 +244,7 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
     }
     if (screen is Screen.Library) {
         DesktopLibrary(screen.server) {
-            stack = listOf(Screen.Home(emptyList()))
+            stack = listOf(Screen.Home(emptyList(), emptyList()))
             load { openHome(screen.server, local = true) }
         }
         return
@@ -238,16 +283,28 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
                 }
                 is Screen.Home -> {
                     val connection = server ?: return@Column
-                    fun search() {
-                        val term = query.trim()
-                        if (term.isNotEmpty()) load {
-                            stack += Screen.Titles("Busca por “$term”", connection.search(term))
-                        }
-                    }
                     Text("Stream4Fun", color = Color.White, fontSize = 38.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvField("Buscar filmes e séries", query, { query = it }, submit = ::search)
-                        Button(onClick = ::search, enabled = !loading && query.isNotBlank()) { Text("Buscar") }
+                        TvField("Buscar filme, série ou anime", query, { query = it }, submit = { runSearch(connection) })
+                        Button(
+                            onClick = { runSearch(connection) },
+                            enabled = !loading && (query.isNotBlank() || selectedGenre != null),
+                        ) { Text("Buscar") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { mediaType = mediaType.next() }, enabled = !loading) {
+                            Text("Tipo: ${mediaType.label}")
+                        }
+                        if (screen.genres.isNotEmpty()) {
+                            Button(onClick = { stack += Screen.Genres(screen.genres) }, enabled = !loading) {
+                                Text(selectedGenre?.let { "Gênero: ${it.label}" } ?: "Gênero: Todos")
+                            }
+                        }
+                        if (selectedGenre != null) {
+                            Button(onClick = { selectedGenre = null }, enabled = !loading) {
+                                Text("Limpar gênero")
+                            }
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Catálogos", color = Color.White, fontSize = 23.sp)
@@ -259,6 +316,27 @@ private fun Stream4FunTv(preferences: SharedPreferences, defaultServerAddress: S
                     }
                     ChoiceList(screen.catalogs, !loading, "Adicione um catálogo no Stream4Fun do PC.", Catalog::label) { catalog ->
                         load { stack += Screen.Titles(catalog.label, connection.titles(catalog)) }
+                    }
+                }
+                is Screen.Genres -> {
+                    val connection = server ?: return@Column
+                    Text("Escolha um gênero", color = Color.White, fontSize = 30.sp)
+                    val activeHint = listOfNotNull(
+                        query.trim().takeIf { it.isNotEmpty() }?.let { "Busca: “$it”" },
+                        mediaType.takeIf { it != MediaTypeFilter.ALL }?.let { "Tipo: ${it.label}" },
+                    ).joinToString(" · ")
+                    if (activeHint.isNotEmpty()) {
+                        Text(activeHint, color = Color(0xFFE0E5EF), fontSize = 15.sp)
+                    }
+                    val options = listOf<Genre?>(null) + screen.genres
+                    ChoiceList(options, !loading, "Nenhum gênero disponível.", { it?.label ?: "Todos os gêneros" }) { chosen ->
+                        if (chosen == null) {
+                            selectedGenre = null
+                            back()
+                        } else {
+                            selectedGenre = chosen
+                            runSearch(connection, genre = chosen, replaceTop = true)
+                        }
                     }
                 }
                 is Screen.Titles -> {

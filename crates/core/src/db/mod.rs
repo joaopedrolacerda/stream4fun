@@ -402,6 +402,16 @@ impl Database {
         Ok(())
     }
 
+    /// Nothing is downloading when the app starts: what was left unfinished was cut short.
+    pub fn fail_interrupted_downloads(&self) -> CoreResult<()> {
+        self.lock().execute(
+            "UPDATE downloads SET status = 'failed', error_message = 'o app foi fechado antes do fim'
+             WHERE status IN ('queued', 'downloading')",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn get_download(&self, id: &str) -> CoreResult<Option<DownloadTask>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(

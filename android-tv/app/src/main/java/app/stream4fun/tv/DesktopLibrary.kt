@@ -234,7 +234,7 @@ private fun NativePlayback(
                     (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) ->
                     server.mediaFromProxy(endpoint, rawUrl, request.title)
                 endpoint != null && request.path.startsWith("/media/") ->
-                    MediaItem.fromUri(endpoint.toString())
+                    server.mediaFromDownload(endpoint, request.title)
                 else -> throw IOException("Endereço de mídia inválido.")
             }
         } catch (cause: IOException) {
@@ -384,8 +384,10 @@ private const val REMOTE_CONTROLS = """
         [data-tv-input="1"][readonly] { caret-color: transparent; }
         header { background: var(--bg); padding-block: 9px; }
         main { padding-block: 12px; }
-        #tab-movies .toolbar { margin-bottom: 8px; }
-        #catalogSelect { max-width: 36vw; }
+        #tab-movies .toolbar { margin-bottom: 8px; gap: 8px; }
+        #searchInput { min-width: 170px !important; }
+        #genreFilter { max-width: 24vw; }
+        #catalogSelect { min-width: 150px !important; max-width: 26vw; }
         .poster-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
         .poster-grid > small, .poster-grid > .empty { grid-column: 1 / -1; }
         .home-hero { min-height: 42vh; margin-top: 0; border-radius: 10px; }
@@ -757,6 +759,20 @@ private const val REMOTE_CONTROLS = """
         if (firstAction) moveFocus(firstAction);
       }).observe(streams, { childList: true });
 
+      // Keep D-pad focus when "Baixar" disables itself immediately after click.
+      streams.addEventListener('click', event => {
+        const btn = event.target.closest?.('.stream-actions button:not(.primary)');
+        if (!btn) return;
+        const card = btn.closest('.stream-card');
+        setTimeout(() => {
+          if (!btn.disabled) return;
+          const cur = document.activeElement;
+          if (!cur || cur === document.body || cur === btn) {
+            moveFocus(card?.querySelector('.stream-actions .primary'));
+          }
+        }, 0);
+      });
+
       document.getElementById('resumeBtn')?.addEventListener('click', () => {
         if (!document.getElementById('resumeBtn').dataset.epId) {
           const firstAction = streams.querySelector(actionsSelector);
@@ -905,11 +921,23 @@ private const val REMOTE_CONTROLS = """
         return document.querySelector('.tab-panel.active');
       }
 
+      function toolbarRows(tab) {
+        const items = visibleAll('.toolbar > *', tab);
+        const rows = [];
+        for (const el of items) {
+          const top = el.getBoundingClientRect().top;
+          const row = rows.find(r => Math.abs(r.top - top) < 12);
+          if (row) row.items.push(el);
+          else rows.push({ top, items: [el] });
+        }
+        return rows.map(r => r.items);
+      }
+
       function topControlsOfTab(tab) {
         if (!tab) return [];
         if (tab.id === 'tab-movies') {
-          const toolbar = visibleAll('.toolbar > *', tab);
-          return toolbar.length ? toolbar : visibleAll(cardSelector, document.getElementById('moviesGrid'));
+          const rows = toolbarRows(tab);
+          return rows.length ? rows[0] : visibleAll(cardSelector, document.getElementById('moviesGrid'));
         }
         if (tab.id === 'tab-recommendations') {
           const heroButtons = visibleAll('.home-hero-actions button', tab);
@@ -972,15 +1000,21 @@ private const val REMOTE_CONTROLS = """
         // 3. Tab: Filmes & Busca
         if (tab?.id === 'tab-movies') {
           const grid = document.getElementById('moviesGrid');
-          const toolbar = visibleAll('.toolbar > *', tab);
-          if (toolbar.includes(current)) {
-            const idx = toolbar.indexOf(current);
-            if (left || right) next = toolbar[idx + (right ? 1 : -1)];
-            else if (up) next = nearestByX(headerControls(), current);
+          const rows = toolbarRows(tab);
+          const rowIdx = rows.findIndex(r => r.includes(current));
+          if (rowIdx >= 0) {
+            const row = rows[rowIdx];
+            const idx = row.indexOf(current);
+            if (left || right) next = row[idx + (right ? 1 : -1)];
+            else if (up) next = rowIdx > 0 ? nearestByX(rows[rowIdx - 1], current) : nearestByX(headerControls(), current);
             else if (down) {
-              const cols = Math.max(1, getGridColumns(grid));
-              const firstRow = visibleAll(cardSelector, grid).slice(0, cols);
-              next = nearestByX(firstRow, current);
+              if (rowIdx + 1 < rows.length) {
+                next = nearestByX(rows[rowIdx + 1], current);
+              } else {
+                const cols = Math.max(1, getGridColumns(grid));
+                const firstRow = visibleAll(cardSelector, grid).slice(0, cols);
+                next = nearestByX(firstRow, current);
+              }
             }
             event.preventDefault();
             if (next) moveFocus(next);
@@ -993,7 +1027,7 @@ private const val REMOTE_CONTROLS = """
             if (left || right) {
               next = cards[index + (right ? 1 : -1)];
             } else if (up) {
-              next = index < cols ? nearestByX(toolbar, current) : cards[index - cols];
+              next = index < cols ? nearestByX(rows[rows.length - 1] || [], current) : cards[index - cols];
             } else if (down) {
               const target = index + cols;
               if (target < cards.length) next = cards[target];

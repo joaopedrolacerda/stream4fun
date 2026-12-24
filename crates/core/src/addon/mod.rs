@@ -1,4 +1,5 @@
 pub mod classify;
+pub mod genre;
 mod manifest_cache;
 pub mod seasons;
 
@@ -140,15 +141,24 @@ pub struct CatalogDescriptor {
     /// Legacy notation for `extra`, still used by some addons.
     #[serde(default)]
     pub extra_supported: serde_json::Value,
+    /// Legacy notation for the options of the `genre` extra.
+    #[serde(default)]
+    pub genres: serde_json::Value,
 }
 
 impl CatalogDescriptor {
     pub fn supports_search(&self) -> bool {
-        let declares = |list: &serde_json::Value, matches: fn(&serde_json::Value) -> bool| {
-            list.as_array().is_some_and(|items| items.iter().any(matches))
-        };
-        declares(&self.extra, |e| e["name"] == "search")
-            || declares(&self.extra_supported, |name| name == "search")
+        self.supports_extra("search")
+    }
+
+    pub fn supports_skip(&self) -> bool {
+        self.supports_extra("skip")
+    }
+
+    fn supports_extra(&self, name: &str) -> bool {
+        let items = |list: &'_ serde_json::Value| list.as_array().cloned().unwrap_or_default();
+        items(&self.extra).iter().any(|extra| extra["name"] == name)
+            || items(&self.extra_supported).iter().any(|supported| supported == name)
     }
 }
 
@@ -179,6 +189,9 @@ pub struct CatalogItem {
     /// Release year as the addon writes it, e.g. "2026" or "2024–".
     #[serde(default, rename = "releaseInfo", skip_serializing_if = "Option::is_none")]
     pub release_info: Option<String>,
+    /// Full release date, when the addon gives one, e.g. "2026-10-23T00:00:00.000Z".
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub released: serde_json::Value,
 }
 
 impl CatalogItem {
@@ -299,6 +312,8 @@ pub struct MetaItem {
     pub genres: serde_json::Value,
     #[serde(default)]
     pub country: serde_json::Value,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub released: serde_json::Value,
     /// Season to open first, when the list covers more than the title the user picked.
     #[serde(default, rename = "defaultSeason", skip_serializing_if = "Option::is_none")]
     pub default_season: Option<u32>,
@@ -448,9 +463,22 @@ impl AddonClient {
         catalog_id: &str,
         genre: &str,
     ) -> CoreResult<CatalogResponse> {
+        self.fetch_catalog_page(base_url, media_type, catalog_id, genre, 0).await
+    }
+
+    /// Titles of a genre after the first `skip` ones.
+    pub async fn fetch_catalog_page(
+        &self,
+        base_url: &str,
+        media_type: &str,
+        catalog_id: &str,
+        genre: &str,
+        skip: usize,
+    ) -> CoreResult<CatalogResponse> {
         let base = base_url.trim_end_matches('/');
         let genre = encode_uri_component(genre);
-        self.fetch_json(&format!("{base}/catalog/{media_type}/{catalog_id}/genre={genre}.json"))
+        let skip = if skip == 0 { String::new() } else { format!("&skip={skip}") };
+        self.fetch_json(&format!("{base}/catalog/{media_type}/{catalog_id}/genre={genre}{skip}.json"))
             .await
     }
 

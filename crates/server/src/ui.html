@@ -505,14 +505,17 @@
     <section id="tab-movies" class="tab-panel">
       <div class="toolbar">
         <input id="searchInput" placeholder="Buscar filme, série ou anime nos addons..." style="flex:1; min-width:220px;" onkeydown="if(event.key==='Enter') searchMovies()" />
-        <select id="typeFilter">
+        <select id="typeFilter" aria-label="Tipo" onchange="if (selectedGenre()) searchMovies()">
           <option value="">Todos</option>
           <option value="movie">Filmes</option>
           <option value="series">Séries</option>
           <option value="anime">Animes</option>
         </select>
+        <select id="genreFilter" aria-label="Gênero" onchange="searchMovies()">
+          <option value="">Todos os gêneros</option>
+        </select>
         <button class="primary" onclick="searchMovies()">Buscar</button>
-        <select id="catalogSelect" onchange="loadSelectedCatalog()" style="min-width:210px;">
+        <select id="catalogSelect" onchange="browseCatalog()" style="min-width:210px;">
           <option value="">Selecione um catálogo...</option>
         </select>
       </div>
@@ -1269,11 +1272,30 @@
       if (catalogsCache[selected]) select.value = selected;
     }
 
+    const selectedGenre = () => document.getElementById('genreFilter').value;
+
+    async function loadGenres() {
+      const genres = await fetch('/api/genres').then(r => (r.ok ? r.json() : [])).catch(() => []);
+      genres.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+      const select = document.getElementById('genreFilter');
+      const selected = selectedGenre();
+      select.innerHTML = '<option value="">Todos os gêneros</option>' + genres
+        .map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.label)}</option>`).join('');
+      if (genres.some(g => g.id === selected)) select.value = selected;
+    }
+
+    // Um catálogo é mostrado inteiro: o gênero escolhido antes não vale para ele.
+    function browseCatalog() {
+      document.getElementById('genreFilter').value = '';
+      return loadSelectedCatalog();
+    }
+
     async function loadCatalogs() {
+      loadGenres();
       if (!catalogsCache.length) showGridLoading('Carregando catálogos...');
       catalogsCache = await fetch('/api/catalogs').then(r => r.json());
       renderCatalogSelect();
-      if (catalogsCache.length > 0 && !document.getElementById('searchInput').value.trim()) {
+      if (catalogsCache.length > 0 && !document.getElementById('searchInput').value.trim() && !selectedGenre()) {
         await loadSelectedCatalog();
       } else if (catalogsCache.length === 0) {
         renderMovies([], 'Instale um addon na aba Addons para exibir os filmes e séries.');
@@ -1294,12 +1316,15 @@
 
     async function searchMovies() {
       const q = document.getElementById('searchInput').value.trim();
-      if (!q) return loadSelectedCatalog();
+      const genre = selectedGenre();
+      if (!q && !genre) return loadSelectedCatalog();
       const type = document.getElementById('typeFilter').value;
+      const genreLabel = document.getElementById('genreFilter').selectedOptions[0].textContent;
+      const term = [q && `"${q}"`, genre && genreLabel].filter(Boolean).join(' em ');
       await loadGrid({
-        url: `/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}`,
-        loadingMessage: `Buscando "${q}"...`,
-        emptyMessage: `Nenhum resultado para "${escapeHtml(q)}".`,
+        url: `/api/search?${new URLSearchParams({ q, type, genre })}`,
+        loadingMessage: `Buscando ${term}...`,
+        emptyMessage: `Nenhum resultado para ${escapeHtml(term)}.`,
         toItems: data => data.items || [],
       });
     }
@@ -1753,7 +1778,7 @@
       const footer = stream.url
         ? `<div class="stream-actions">
             <button class="primary" onclick="playStream(currentStreams[${idx}])">Assistir</button>
-            <button class="ghost" onclick="downloadStream(currentStreams[${idx}])">Baixar</button>
+            <button class="ghost" onclick="downloadStream(currentStreams[${idx}], this)">Baixar</button>
             <button class="ghost" onclick="castStream(currentStreams[${idx}])">Enviar TV</button>
           </div>`
         : stream.infoHash ? '<small>Torrent — o player ainda não toca este tipo</small>' : "";
@@ -1894,7 +1919,8 @@
         // Alguns addons entregam HLS em endereços sem ".m3u8"; só dá para saber quando o vídeo falha.
         video.onerror = () => {
           video.onerror = null;
-          if (rawUrl && canPlayHls) playHls(video, playbackUrl, fail);
+          // Downloads de fontes HLS ficam em MPEG-TS, que o navegador só toca pela lista de trechos.
+          if (canPlayHls) playHls(video, rawUrl ? playbackUrl : `${playbackUrl}/index.m3u8`, fail);
           else fail();
         };
         video.src = playbackUrl;
@@ -2166,14 +2192,17 @@
       document.getElementById('playerScreen').classList.remove('active');
     }
 
-    async function downloadStream({ mediaId, mediaTitle: title, url }) {
-      await fetch('/api/downloads', {
+    async function downloadStream({ mediaId, mediaTitle: title, url }, button) {
+      button.disabled = true;
+      button.textContent = 'Enviando...';
+      const res = await fetch('/api/downloads', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({ media_id: mediaId, title, source: { kind: 'http', url }, process_now: true })
-      });
-      refreshLists();
-      alert('Download concluído / enviado para a fila!');
+      }).catch(() => null);
+      button.disabled = Boolean(res?.ok);
+      button.textContent = res?.ok ? '✓ Na fila' : 'Falhou. Tentar de novo';
+      if (res?.ok) button.title = 'Acompanhe em Minha lista';
     }
 
     async function castStream({ url: mediaUrl, mediaTitle: title }) {
@@ -2190,11 +2219,47 @@
     // Downloads não guardam o tipo, mas ids de episódio terminam em ":temporada:episódio".
     const mediaTypeOf = mediaId => (/:\d+(:\d+)?$/.test(mediaId.replace(/^kitsu:\d+/, 'kitsu')) ? 'series' : 'movie');
 
-    async function refreshLists() {
-      const [dls] = await Promise.all([fetch('/api/downloads').then(r => r.json()), refreshMyList()]);
-      document.getElementById('downloadsList').innerHTML = dls.length
-        ? dls.map(d => `<li><span>${escapeHtml(d.title)} <small>${d.status} (${d.progress_bytes} bytes)</small></span>${d.status === 'completed' ? `<button class="primary" data-title="${escapeHtml(d.title)}" data-media-id="${escapeHtml(d.media_id)}" onclick="playMedia('/media/${d.id}', this.dataset.title, mediaTypeOf(this.dataset.mediaId), this.dataset.mediaId)">Assistir</button>` : ''}</li>`).join('')
+    const DOWNLOAD_REFRESH_MS = 2000;
+    let downloadsTimer = 0;
+
+    function sizeLabel(bytes) {
+      const mb = bytes / 1e6;
+      if (mb >= 1000) return `${(mb / 1000).toFixed(1).replace('.', ',')} GB`;
+      return mb >= 1 ? `${Math.round(mb)} MB` : `${Math.ceil(bytes / 1000)} KB`;
+    }
+
+    function downloadLabel(d) {
+      const size = sizeLabel(d.progress_bytes);
+      if (d.status === 'queued') return 'Na fila';
+      if (d.status === 'completed') return `Concluído · ${size}`;
+      if (d.status === 'downloading') {
+        return d.total_bytes ? `Baixando ${Math.floor(100 * d.progress_bytes / d.total_bytes)}% · ${size}` : `Baixando · ${size}`;
+      }
+      const reason = d.error_message || '';
+      // Erros de rede trazem o endereço da fonte, que não ajuda quem lê.
+      return `Falhou: ${/^HTTP|^$/.test(reason) ? 'a fonte não respondeu' : reason.replace('download error: ', '')}`;
+    }
+
+    const refreshLists = () => Promise.all([refreshDownloads(), refreshMyList()]);
+
+    async function refreshDownloads() {
+      clearTimeout(downloadsTimer);
+      const dls = await fetch('/api/downloads').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (dls) renderDownloads(dls.reverse());
+      clearTimeout(downloadsTimer);
+      const pending = !dls || dls.some(d => d.status === 'queued' || d.status === 'downloading');
+      const visible = document.getElementById('tab-downloads').classList.contains('active');
+      if (pending && visible) downloadsTimer = setTimeout(refreshDownloads, DOWNLOAD_REFRESH_MS);
+    }
+
+    function renderDownloads(dls) {
+      const list = document.getElementById('downloadsList');
+      // A lista se redesenha sozinha: sem isto, o controle remoto perderia o botão em foco.
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+      list.innerHTML = dls.length
+        ? dls.map(d => `<li><span>${escapeHtml(d.title)} <small>${escapeHtml(downloadLabel(d))}</small></span>${d.status === 'completed' ? `<button class="primary" data-id="${d.id}" data-title="${escapeHtml(d.title)}" data-media-id="${escapeHtml(d.media_id)}" onclick="playMedia('/media/${d.id}', this.dataset.title, mediaTypeOf(this.dataset.mediaId), this.dataset.mediaId)">Assistir</button>` : ''}</li>`).join('')
         : '<li><small>Nenhum download na fila.</small></li>';
+      if (focused) list.querySelector(`[data-id="${focused}"]`)?.focus();
     }
 
     const ADDON_RESOURCES = { stream: 'Streams', catalog: 'Catálogos', subtitles: 'Legendas', meta: 'Detalhes' };
